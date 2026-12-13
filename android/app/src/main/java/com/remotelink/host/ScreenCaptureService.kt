@@ -1,5 +1,6 @@
 package com.remotelink.host
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,10 +8,12 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,16 +43,24 @@ class ScreenCaptureService : Service() {
 
         private val _activeController = MutableStateFlow<String?>(null)
         val activeController: StateFlow<String?> = _activeController
+
+        private val _activeSessionId = MutableStateFlow<String?>(null)
+        val activeSessionId: StateFlow<String?> = _activeSessionId
+
+        private val _pendingIncomingCall = MutableStateFlow<VoiceCallDoc?>(null)
+        val pendingIncomingCall: StateFlow<VoiceCallDoc?> = _pendingIncomingCall
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val signalingManager = FirebaseSignalingManager()
+    private val voiceWatchManager = FirebaseSignalingManager()
     private var webRtcManager: WebRtcHostManager? = null
     private var hostIdManager: HostIdManager? = null
 
     private var currentSessionId: String? = null
     private var currentHostId: String? = null
     private var lastAppliedAnswer: String = ""
+    private var handledCallId: String = ""
 
     @Volatile
     private var isStopping = false
@@ -84,6 +95,7 @@ class ScreenCaptureService : Service() {
 
                 isStopping = false
                 signalingManager.stopAll()
+                voiceWatchManager.stopAll()
                 webRtcManager?.stop()
                 webRtcManager = null
 
@@ -144,8 +156,11 @@ class ScreenCaptureService : Service() {
         currentSessionId = sessionId
         currentHostId = hostId
         lastAppliedAnswer = ""
+        handledCallId = ""
         _isSharing.value = true
         _activeController.value = controllerLabel
+        _activeSessionId.value = sessionId
+        _pendingIncomingCall.value = null
         RemoteControlAccessibilityService.isRemoteSessionAuthorized = true
 
         val rtc = WebRtcHostManager(
@@ -227,6 +242,38 @@ class ScreenCaptureService : Service() {
                 stopSharingAndCleanup("Signaling connection lost")
             }
         )
+
+        // Listen for incoming 1-tap audio calls from the controller during this session
+        voiceWatchManager.listenToVoiceCall(sessionId) { voiceDoc ->
+            if (isStopping) return@listenToVoiceCall
+            if (voiceDoc == null || voiceDoc.status == "ended") {
+                _pendingIncomingCall.value = null
+                return@listenToVoiceCall
+            }
+            if (voiceDoc.status == "calling" &&
+                voiceDoc.callerRole == "controller" &&
+                voiceDoc.offerSdp.isNotEmpty() &&
+                voiceDoc.callId != handledCallId &&
+                VoiceCallService.callState.value == VoiceCallUiState.IDLE
+            ) {
+                val hasMic = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMic) {
+                    handledCallId = voiceDoc.callId
+                    _pendingIncomingCall.value = null
+                    VoiceCallService.answerIncoming(
+                        context = applicationContext,
+                        sessionId = sessionId,
+                        callId = voiceDoc.callId,
+                        offerSdp = voiceDoc.offerSdp
+                    )
+                } else {
+                    _pendingIncomingCall.value = voiceDoc
+                }
+            }
+        }
     }
 
     private fun stopSharingAndCleanup(reason: String) {
@@ -236,12 +283,17 @@ class ScreenCaptureService : Service() {
         RemoteControlAccessibilityService.isRemoteSessionAuthorized = false
         _isSharing.value = false
         _activeController.value = null
+        _activeSessionId.value = null
+        _pendingIncomingCall.value = null
+
+        VoiceCallService.hangUp(applicationContext)
 
         val sessionId = currentSessionId
         val hostId = currentHostId
         currentSessionId = null
 
         signalingManager.stopAll()
+        voiceWatchManager.stopAll()
         webRtcManager?.stop()
         webRtcManager = null
 
@@ -287,7 +339,11 @@ class ScreenCaptureService : Service() {
         RemoteControlAccessibilityService.isRemoteSessionAuthorized = false
         _isSharing.value = false
         _activeController.value = null
+        _activeSessionId.value = null
+        _pendingIncomingCall.value = null
+        VoiceCallService.hangUp(applicationContext)
         signalingManager.stopAll()
+        voiceWatchManager.stopAll()
         webRtcManager?.stop()
         webRtcManager = null
         serviceScope.cancel()

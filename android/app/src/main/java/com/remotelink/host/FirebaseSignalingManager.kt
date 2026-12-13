@@ -25,6 +25,16 @@ data class RemoteIceCandidate(
     val sdpMLineIndex: Int
 )
 
+data class VoiceCallDoc(
+    val callId: String,
+    val callerRole: String,
+    val callerUid: String,
+    val status: String,
+    val offerSdp: String,
+    val answerSdp: String,
+    val endedBy: String
+)
+
 class FirebaseSignalingManager {
 
     private val db: FirebaseFirestore by lazy {
@@ -237,6 +247,151 @@ class FirebaseSignalingManager {
             .await()
     }
 
+    private var voiceListener: ListenerRegistration? = null
+    private var voiceIceListener: ListenerRegistration? = null
+
+    fun listenToVoiceCall(
+        sessionId: String,
+        onVoiceChanged: (VoiceCallDoc?) -> Unit
+    ) {
+        voiceListener?.remove()
+        voiceListener = db.collection("sessions")
+            .document(sessionId)
+            .collection("voice")
+            .document("current")
+            .addSnapshotListener { doc, _ ->
+                if (doc == null || !doc.exists()) {
+                    onVoiceChanged(null)
+                    return@addSnapshotListener
+                }
+                onVoiceChanged(
+                    VoiceCallDoc(
+                        callId = doc.getString("callId") ?: "",
+                        callerRole = doc.getString("callerRole") ?: "",
+                        callerUid = doc.getString("callerUid") ?: "",
+                        status = doc.getString("status") ?: "ended",
+                        offerSdp = doc.getString("offerSdp") ?: "",
+                        answerSdp = doc.getString("answerSdp") ?: "",
+                        endedBy = doc.getString("endedBy") ?: ""
+                    )
+                )
+            }
+    }
+
+    fun listenForVoiceIce(
+        sessionId: String,
+        callId: String,
+        remoteRole: String,
+        onCandidate: (RemoteIceCandidate) -> Unit
+    ) {
+        voiceIceListener?.remove()
+        val seenIds = HashSet<String>()
+        voiceIceListener = db.collection("sessions")
+            .document(sessionId)
+            .collection("voiceCandidates")
+            .whereEqualTo("callId", callId)
+            .whereEqualTo("role", remoteRole)
+            .limit(100)
+            .addSnapshotListener { snapshot, _ ->
+                snapshot?.documentChanges?.forEach { change ->
+                    val doc = change.document
+                    if (seenIds.add(doc.id)) {
+                        val cand = doc.getString("candidate") ?: return@forEach
+                        val sdpMid = doc.getString("sdpMid") ?: "0"
+                        val sdpMLineIndex = (doc.getLong("sdpMLineIndex") ?: 0L).toInt()
+                        onCandidate(RemoteIceCandidate(doc.id, cand, sdpMid, sdpMLineIndex))
+                    }
+                }
+            }
+    }
+
+    suspend fun startHostVoiceCall(
+        sessionId: String,
+        callId: String,
+        hostUid: String,
+        offerSdp: String
+    ) {
+        db.collection("sessions")
+            .document(sessionId)
+            .collection("voice")
+            .document("current")
+            .set(
+                mapOf(
+                    "callId" to callId,
+                    "callerRole" to "host",
+                    "callerUid" to hostUid,
+                    "status" to "calling",
+                    "offerSdp" to offerSdp,
+                    "answerSdp" to "",
+                    "endedBy" to "",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            .await()
+    }
+
+    suspend fun answerVoiceCall(sessionId: String, answerSdp: String) {
+        db.collection("sessions")
+            .document(sessionId)
+            .collection("voice")
+            .document("current")
+            .update(
+                mapOf(
+                    "status" to "connected",
+                    "answerSdp" to answerSdp,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            .await()
+    }
+
+    suspend fun endVoiceCall(sessionId: String) {
+        db.collection("sessions")
+            .document(sessionId)
+            .collection("voice")
+            .document("current")
+            .update(
+                mapOf(
+                    "status" to "ended",
+                    "endedBy" to "host",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            .await()
+    }
+
+    suspend fun addHostVoiceIce(
+        sessionId: String,
+        callId: String,
+        hostUid: String,
+        candidate: String,
+        sdpMid: String,
+        sdpMLineIndex: Int
+    ) {
+        db.collection("sessions")
+            .document(sessionId)
+            .collection("voiceCandidates")
+            .add(
+                mapOf(
+                    "callId" to callId.take(64),
+                    "senderUid" to hostUid,
+                    "role" to "host",
+                    "candidate" to candidate.take(2048),
+                    "sdpMid" to sdpMid.take(64),
+                    "sdpMLineIndex" to sdpMLineIndex,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            .await()
+    }
+
+    fun stopVoiceListeners() {
+        voiceListener?.remove()
+        voiceListener = null
+        voiceIceListener?.remove()
+        voiceIceListener = null
+    }
+
     fun stopIceListener() {
         iceListener?.remove()
         iceListener = null
@@ -248,5 +403,6 @@ class FirebaseSignalingManager {
         singleSessionListener?.remove()
         singleSessionListener = null
         stopIceListener()
+        stopVoiceListeners()
     }
 }

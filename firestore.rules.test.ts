@@ -32,11 +32,13 @@ assert.equal(isValidSessionIdInput('short'), false);
 assert.equal(isValidSessionIdInput('a'.repeat(129)), false);
 
 for (const collectionPath of Object.keys(blueprint.firestore)) {
-  const segment = collectionPath.split('/')[1];
-  assert.ok(
-    rulesSource.includes(`match /${segment}/`),
-    `Missing match block for collection /${segment}`
-  );
+  const segments = collectionPath.split('/').filter((s) => s && !s.startsWith('{'));
+  for (const segment of segments) {
+    assert.ok(
+      rulesSource.includes(`match /${segment}/`),
+      `Missing match block for collection /${segment}`
+    );
+  }
 }
 
-console.log('All RemoteLink 3-digit ID security checks passed.');
+console.log('All RemoteLink 3-digit ID and voice security checks passed.');

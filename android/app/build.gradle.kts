@@ -11,8 +11,13 @@ android {
         applicationId = "com.remotelink.host"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+        resourceConfigurations += listOf("en")
 
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"northern-buttress-tf38q\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyDmqqvQZ9DPfuXxiQBh9VSTUnc3_BQBsro\"")
@@ -34,9 +39,25 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
+            )
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += listOf(
+                "META-INF/INDEX.LIST",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*"
             )
         }
     }
@@ -60,7 +81,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
-    implementation("androidx.constraintlayout:constraintlayout:2.2.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
@@ -70,6 +90,6 @@ dependencies {
     implementation("com.google.firebase:firebase-auth-ktx")
     implementation("com.google.firebase:firebase-firestore-ktx")
 
-    // WebRTC for Android (MediaProjection ScreenCapturer + RTCDataChannel)
+    // WebRTC for Android (MediaProjection ScreenCapturer + Audio + DataChannel)
     implementation("io.getstream:stream-webrtc-android:1.2.2")
 }

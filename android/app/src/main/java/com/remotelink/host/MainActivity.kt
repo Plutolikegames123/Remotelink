@@ -2,6 +2,7 @@ package com.remotelink.host
 
 import android.Manifest
 import android.app.Activity
+import android.app.AppOpsManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -10,15 +11,18 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -43,11 +47,26 @@ class MainActivity : AppCompatActivity() {
     private var isActivated = false
     private var pendingSession: RemoteSessionDoc? = null
     private var heartbeatJob: Job? = null
+    private var callTimerJob: Job? = null
+    private var pendingAutoCallAction: (() -> Unit)? = null
+    private var inAppHangUpExpanded = false
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
         updatePermissionViews()
+    }
+
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        updatePermissionViews()
+        if (granted) {
+            pendingAutoCallAction?.invoke()
+        } else {
+            Toast.makeText(this, "Microphone permission is needed for audio calls.", Toast.LENGTH_SHORT).show()
+        }
+        pendingAutoCallAction = null
     }
 
     private val mediaProjectionLauncher = registerForActivityResult(
@@ -94,11 +113,17 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        // Ensure content fits cleanly inside system bars and notches on Android 15+ and all screen sizes
-        ViewCompat.setOnApplyWindowInsetsListener(binding.rootScroll) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
+        }
+
+        // Style the circular Messenger-like call timer bubble cleanly
+        binding.txtInAppCallCircle.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#16A34A"))
+            setStroke((2 * resources.displayMetrics.density).toInt(), Color.WHITE)
         }
 
         hostIdManager = HostIdManager(applicationContext)
@@ -121,6 +146,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         updatePermissionViews()
         syncActivationButtonUi()
+        updateCallUi()
     }
 
     private fun initializeAnonymousAuth() {
@@ -180,6 +206,39 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.btnAudioCall.setOnClickListener {
+            val sessionId = ScreenCaptureService.activeSessionId.value ?: return@setOnClickListener
+            val incoming = ScreenCaptureService.pendingIncomingCall.value
+            val startAction = {
+                if (incoming != null && incoming.status == "calling") {
+                    VoiceCallService.answerIncoming(
+                        context = applicationContext,
+                        sessionId = sessionId,
+                        callId = incoming.callId,
+                        offerSdp = incoming.offerSdp
+                    )
+                } else {
+                    VoiceCallService.startOutgoing(applicationContext, sessionId)
+                }
+            }
+
+            if (hasMicPermission()) {
+                startAction()
+            } else {
+                pendingAutoCallAction = startAction
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+
+        binding.txtInAppCallCircle.setOnClickListener {
+            inAppHangUpExpanded = !inAppHangUpExpanded
+            binding.btnInAppHangUp.visibility = if (inAppHangUpExpanded) View.VISIBLE else View.GONE
+        }
+
+        binding.btnInAppHangUp.setOnClickListener {
+            VoiceCallService.hangUp(applicationContext)
+        }
+
         binding.btnAllowRestricted.setOnClickListener {
             val appInfoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.fromParts("package", packageName, null)
@@ -203,20 +262,28 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnGrantNotifications.setOnClickListener {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val granted = ContextCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED
-                if (!granted) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    return@setOnClickListener
-                }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return@setOnClickListener
             }
             val notifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
             }
             startActivity(notifIntent)
+        }
+
+        binding.btnGrantMic.setOnClickListener {
+            if (hasMicPermission()) {
+                val appInfoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", packageName, null)
+                }
+                startActivity(appInfoIntent)
+            } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 
@@ -229,14 +296,85 @@ class MainActivity : AppCompatActivity() {
                 if (!sharing && isActivated && currentHostId != null) {
                     binding.txtConnectionStatus.text = "Status: Active — ID ${currentHostId} ready for connections"
                 }
+                updateCallUi()
+            }
+        }
+
+        lifecycleScope.launch {
+            ScreenCaptureService.pendingIncomingCall.collectLatest {
+                updateCallUi()
+            }
+        }
+
+        lifecycleScope.launch {
+            VoiceCallService.callState.collectLatest {
+                updateCallUi()
             }
         }
 
         lifecycleScope.launch {
             RemoteControlAccessibilityService.isEnabled.collectLatest {
                 updatePermissionViews()
+                updateCallUi()
             }
         }
+    }
+
+    private fun updateCallUi() {
+        val callState = VoiceCallService.callState.value
+        val incoming = ScreenCaptureService.pendingIncomingCall.value
+        val isSharing = ScreenCaptureService.isSharing.value
+
+        if (!isSharing || callState != VoiceCallUiState.IDLE) {
+            binding.btnAudioCall.visibility = View.GONE
+        } else {
+            binding.btnAudioCall.visibility = View.VISIBLE
+            binding.btnAudioCall.text = if (incoming != null && incoming.status == "calling") {
+                "Answer Audio Call"
+            } else {
+                "Start Audio Call"
+            }
+        }
+
+        // AccessibilityService renders system-wide overlay when enabled; show in-app bubble when Accessibility is off
+        val showInAppBubble = callState != VoiceCallUiState.IDLE && !RemoteControlAccessibilityService.isEnabled.value
+        if (showInAppBubble) {
+            binding.layoutInAppCallBubble.visibility = View.VISIBLE
+            callTimerJob?.cancel()
+            callTimerJob = lifecycleScope.launch {
+                while (isActive) {
+                    val st = VoiceCallService.callState.value
+                    if (st == VoiceCallUiState.CALLING) {
+                        binding.txtInAppCallCircle.text = "..."
+                    } else if (st == VoiceCallUiState.CONNECTED) {
+                        val start = VoiceCallService.connectedAtMs.value
+                        val sec = if (start > 0L) ((System.currentTimeMillis() - start) / 1000L).coerceAtLeast(0L) else 0L
+                        binding.txtInAppCallCircle.text = String.format("%02d:%02d", sec / 60L, sec % 60L)
+                    }
+                    delay(500L)
+                }
+            }
+        } else {
+            callTimerJob?.cancel()
+            callTimerJob = null
+            inAppHangUpExpanded = false
+            binding.btnInAppHangUp.visibility = View.GONE
+            binding.layoutInAppCallBubble.visibility = View.GONE
+        }
+    }
+
+    private fun areRestrictedSettingsAllowed(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return runCatching {
+            val appInfo = packageManager.getApplicationInfo(packageName, 0)
+            val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val mode = appOps.unsafeCheckOpNoThrow(
+                "android:access_restricted_settings",
+                appInfo.uid,
+                appInfo.packageName
+            )
+            mode == AppOpsManager.MODE_ALLOWED
+        }.getOrDefault(false)
     }
 
     private fun isAccessibilityEnabled(): Boolean {
@@ -249,30 +387,47 @@ class MainActivity : AppCompatActivity() {
         return enabledServices.split(':').any { it.equals(expected, ignoreCase = true) }
     }
 
-    private fun updatePermissionViews() {
-        val accEnabled = isAccessibilityEnabled()
-        binding.txtAccessibilityState.text = if (accEnabled) {
-            "Remote Touch: Enabled"
-        } else {
-            "Remote Touch: Disabled"
-        }
-        binding.layoutAccessibilitySteps.visibility = if (accEnabled) View.GONE else View.VISIBLE
-
+    private fun areNotificationsReallyEnabled(): Boolean {
+        val osEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        if (!osEnabled) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
+            return ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-            binding.txtNotificationState.text = if (granted) {
-                "Notification: Granted"
-            } else {
-                "Notification: Required (Tap Notification below)"
-            }
-            binding.btnGrantNotifications.text = if (granted) "Notification Settings" else "Notification"
-        } else {
-            binding.txtNotificationState.text = "Notification: Granted"
-            binding.btnGrantNotifications.text = "Notification Settings"
         }
+        return true
+    }
+
+    private fun hasMicPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun applyPermissionBadge(label: TextView, enabled: Boolean, activeText: String, inactiveText: String) {
+        if (enabled) {
+            label.text = "\u2713 $activeText"
+            label.setTextColor(Color.parseColor("#15803D"))
+        } else {
+            label.text = inactiveText
+            label.setTextColor(Color.parseColor("#64748B"))
+        }
+    }
+
+    private fun updatePermissionViews() {
+        val restrictedAllowed = areRestrictedSettingsAllowed()
+        applyPermissionBadge(binding.txtRestrictionsStatus, restrictedAllowed, "Allowed", "Not Allowed")
+
+        val accEnabled = isAccessibilityEnabled()
+        applyPermissionBadge(binding.txtAccessibilityState, accEnabled, "Enabled", "Disabled")
+
+        val notifEnabled = areNotificationsReallyEnabled()
+        applyPermissionBadge(binding.txtNotificationState, notifEnabled, "Enabled", "Disabled")
+
+        val micGranted = hasMicPermission()
+        applyPermissionBadge(binding.txtMicState, micGranted, "Enabled", "Disabled")
     }
 
     private fun syncActivationButtonUi() {
@@ -306,7 +461,6 @@ class MainActivity : AppCompatActivity() {
 
             lifecycleScope.launch {
                 runCatching {
-                    // Clean up any leftover open sessions from earlier runs so reconnect always works
                     signalingManager.endAllOpenSessionsForHost(user.uid, desiredId, "Host reactivated")
                     hostIdManager.registerHostId(
                         desiredId = desiredId,
@@ -332,7 +486,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } else {
-            // Immediately revoke touch control & stop screen capture service
             isActivated = false
             RemoteControlAccessibilityService.isRemoteSessionAuthorized = false
             heartbeatJob?.cancel()
@@ -346,7 +499,8 @@ class MainActivity : AppCompatActivity() {
             syncActivationButtonUi()
             binding.txtConnectionStatus.text = "Status: Inactive"
 
-            // Stop ScreenCaptureService cleanly if running
+            VoiceCallService.hangUp(applicationContext)
+
             val stopIntent = Intent(this, ScreenCaptureService::class.java).apply {
                 action = ScreenCaptureService.ACTION_STOP
             }
@@ -413,6 +567,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         heartbeatJob?.cancel()
+        callTimerJob?.cancel()
         if (!ScreenCaptureService.isSharing.value) {
             signalingManager.stopAll()
         }

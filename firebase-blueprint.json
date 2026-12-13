@@ -229,6 +229,99 @@
         }
       },
       "required": ["senderUid", "role", "candidate", "sdpMid", "sdpMLineIndex", "createdAt"]
+    },
+    "VoiceCall": {
+      "title": "VoiceCall",
+      "description": "WebRTC audio call state and SDP signaling inside an active ControlSession.",
+      "type": "object",
+      "properties": {
+        "callId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "callerRole": {
+          "type": "string",
+          "enum": ["host", "controller"]
+        },
+        "callerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["calling", "connected", "ended"]
+        },
+        "offerSdp": {
+          "type": "string",
+          "maxLength": 32768
+        },
+        "answerSdp": {
+          "type": "string",
+          "maxLength": 32768
+        },
+        "endedBy": {
+          "type": "string",
+          "enum": ["", "host", "controller"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "callId",
+        "callerRole",
+        "callerUid",
+        "status",
+        "offerSdp",
+        "answerSdp",
+        "endedBy",
+        "updatedAt"
+      ]
+    },
+    "VoiceIceCandidate": {
+      "title": "VoiceIceCandidate",
+      "description": "WebRTC ICE candidate for the active voice call inside a ControlSession.",
+      "type": "object",
+      "properties": {
+        "callId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["host", "controller"]
+        },
+        "candidate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "sdpMid": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "sdpMLineIndex": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["callId", "senderUid", "role", "candidate", "sdpMid", "sdpMLineIndex", "createdAt"]
     }
   },
   "firestore": {
@@ -247,6 +340,14 @@
     "/sessions/{sessionId}/iceCandidates/{candidateId}": {
       "schema": { "$ref": "#/entities/IceCandidate" },
       "description": "ICE candidates exchanged between Host and Controller for NAT traversal."
+    },
+    "/sessions/{sessionId}/voice/{voiceDocId}": {
+      "schema": { "$ref": "#/entities/VoiceCall" },
+      "description": "In-session 1-tap audio call state and WebRTC SDP signaling."
+    },
+    "/sessions/{sessionId}/voiceCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/VoiceIceCandidate" },
+      "description": "ICE candidates exchanged for the active audio call."
     }
   }
 }

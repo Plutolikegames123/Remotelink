@@ -114,6 +114,40 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidVoiceCall(data) {
+      return data.keys().hasAll([
+          'callId', 'callerRole', 'callerUid', 'status',
+          'offerSdp', 'answerSdp', 'endedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'callId', 'callerRole', 'callerUid', 'status',
+          'offerSdp', 'answerSdp', 'endedBy', 'updatedAt'
+        ])
+        && isValidId(data.callId)
+        && data.callId.size() <= 64
+        && data.callerRole in ['host', 'controller']
+        && isValidId(data.callerUid)
+        && data.status in ['calling', 'connected', 'ended']
+        && data.offerSdp is string && data.offerSdp.size() <= 32768
+        && data.answerSdp is string && data.answerSdp.size() <= 32768
+        && data.endedBy in ['', 'host', 'controller']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVoiceCandidate(data) {
+      return data.keys().hasAll(['callId', 'senderUid', 'role', 'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'])
+        && data.keys().hasOnly(['callId', 'senderUid', 'role', 'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'])
+        && isValidId(data.callId)
+        && data.callId.size() <= 64
+        && data.senderUid == request.auth.uid
+        && isValidId(data.senderUid)
+        && data.role in ['host', 'controller']
+        && data.candidate is string && data.candidate.size() >= 1 && data.candidate.size() <= 2048
+        && data.sdpMid is string && data.sdpMid.size() <= 64
+        && data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 32
+        && data.createdAt == request.time;
+    }
+
     // --- Collection: /users/{userId} ---
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -294,6 +328,139 @@ service cloud.firestore {
           && isValidSessionId(sessionId)
           && isValidId(candidateId)
           && isValidIceCandidate(incoming())
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && !(get(/databases/$(database)/documents/sessions/$(sessionId)).data.status in ['rejected', 'ended', 'expired'])
+          && (
+            (incoming().role == 'host' && get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid)
+            ||
+            (incoming().role == 'controller' && get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid)
+          );
+
+        allow update, delete: if false;
+      }
+
+      // --- Subcollection: /sessions/{sessionId}/voice/{voiceDocId} ---
+      match /voice/{voiceDocId} {
+        allow get: if isSignedIn()
+          && isValidSessionId(sessionId)
+          && voiceDocId == 'current'
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && (
+            get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid
+            || get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid
+          );
+
+        allow list: if isSignedIn()
+          && isValidSessionId(sessionId)
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && (
+            get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid
+            || get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid
+          );
+
+        allow create: if isSignedIn()
+          && isValidSessionId(sessionId)
+          && voiceDocId == 'current'
+          && isValidVoiceCall(incoming())
+          && incoming().callerUid == request.auth.uid
+          && incoming().status == 'calling'
+          && incoming().offerSdp.size() > 0
+          && incoming().answerSdp == ''
+          && incoming().endedBy == ''
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && !(get(/databases/$(database)/documents/sessions/$(sessionId)).data.status in ['rejected', 'ended', 'expired'])
+          && (
+            (incoming().callerRole == 'host' && get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid)
+            ||
+            (incoming().callerRole == 'controller' && get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid)
+          );
+
+        allow update: if isSignedIn()
+          && isValidSessionId(sessionId)
+          && voiceDocId == 'current'
+          && isValidVoiceCall(incoming())
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && !(get(/databases/$(database)/documents/sessions/$(sessionId)).data.status in ['rejected', 'ended', 'expired'])
+          && (
+            get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid
+            || get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid
+          )
+          && (
+            // Start a new call after previous ended
+            (
+              existing().status == 'ended'
+              && incoming().status == 'calling'
+              && incoming().callerUid == request.auth.uid
+              && incoming().offerSdp.size() > 0
+              && incoming().answerSdp == ''
+              && incoming().endedBy == ''
+              && (
+                (incoming().callerRole == 'host' && get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid)
+                ||
+                (incoming().callerRole == 'controller' && get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid)
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'callId', 'callerRole', 'callerUid', 'status', 'offerSdp', 'answerSdp', 'endedBy', 'updatedAt'
+              ])
+            )
+            ||
+            // Answer active call
+            (
+              existing().status == 'calling'
+              && incoming().status == 'connected'
+              && incoming().callId == existing().callId
+              && incoming().callerRole == existing().callerRole
+              && incoming().callerUid == existing().callerUid
+              && incoming().offerSdp == existing().offerSdp
+              && incoming().answerSdp.size() > 0
+              && incoming().endedBy == ''
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answerSdp', 'updatedAt'])
+            )
+            ||
+            // Hang up active call
+            (
+              existing().status in ['calling', 'connected']
+              && incoming().status == 'ended'
+              && incoming().callId == existing().callId
+              && incoming().callerRole == existing().callerRole
+              && incoming().callerUid == existing().callerUid
+              && (
+                (get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid && incoming().endedBy == 'host')
+                ||
+                (get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid && incoming().endedBy == 'controller')
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedBy', 'updatedAt'])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // --- Subcollection: /sessions/{sessionId}/voiceCandidates/{candidateId} ---
+      match /voiceCandidates/{candidateId} {
+        allow get: if isSignedIn()
+          && isValidSessionId(sessionId)
+          && isValidId(candidateId)
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && (
+            get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid
+            || get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid
+          );
+
+        allow list: if isSignedIn()
+          && isValidSessionId(sessionId)
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && (
+            get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid
+            || get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid
+          );
+
+        allow create: if isSignedIn()
+          && isValidSessionId(sessionId)
+          && isValidId(candidateId)
+          && isValidVoiceCandidate(incoming())
           && exists(/databases/$(database)/documents/sessions/$(sessionId))
           && !(get(/databases/$(database)/documents/sessions/$(sessionId)).data.status in ['rejected', 'ended', 'expired'])
           && (

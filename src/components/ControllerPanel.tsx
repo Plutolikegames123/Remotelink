@@ -7,13 +7,21 @@ import {
   EyeOff,
   Maximize2,
   Minimize2,
+  Phone,
   PhoneOff,
   Square,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useRemoteSession } from '../hooks/useRemoteSession';
+import { useVoiceCall } from '../hooks/useVoiceCall';
 import { getDirectApkUrl } from '../lib/apkDownload';
 import { RemoteScreenViewport } from './RemoteScreenViewport';
+
+function formatCallDuration(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 export function ControllerPanel() {
   const { user, authReady, authError, needsAnonymousEnable, retrySignIn } = useAuth();
@@ -36,8 +44,10 @@ export function ControllerPanel() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isExpandedFallback, setIsExpandedFallback] = useState(false);
   const [showOverlayControls, setShowOverlayControls] = useState(true);
+  const [showHangUpButton, setShowHangUpButton] = useState(false);
 
   const sessionContainerRef = useRef<HTMLDivElement | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const isSessionView =
     phase === 'negotiating' ||
@@ -45,12 +55,41 @@ export function ControllerPanel() {
     phase === 'reconnecting' ||
     Boolean(remoteStream);
 
+  const {
+    callState,
+    incomingCallPending,
+    elapsedSeconds,
+    voiceError,
+    remoteAudioStream,
+    startOrAnswerCall,
+    hangUp,
+  } = useVoiceCall({
+    sessionId: activeSession?.sessionId ?? null,
+    isSessionActive: isSessionView,
+    userUid: user?.uid ?? null,
+  });
+
   const isBusy =
     phase === 'checking_host' ||
     phase === 'waiting_approval' ||
     phase === 'negotiating';
 
   const isFullView = isFullscreen || isExpandedFallback;
+
+  useEffect(() => {
+    const audioEl = remoteAudioRef.current;
+    if (!audioEl) return;
+    audioEl.srcObject = remoteAudioStream;
+    if (remoteAudioStream) {
+      void audioEl.play().catch(() => {});
+    }
+  }, [remoteAudioStream]);
+
+  useEffect(() => {
+    if (callState === 'idle') {
+      setShowHangUpButton(false);
+    }
+  }, [callState]);
 
   useEffect(() => {
     const syncFullscreen = () => {
@@ -141,6 +180,7 @@ export function ControllerPanel() {
     } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
       doc.webkitExitFullscreen();
     }
+    await hangUp();
     await disconnect('Controller disconnected');
   };
 
@@ -236,6 +276,22 @@ export function ControllerPanel() {
             </div>
 
             <div className="flex items-center gap-1.5">
+              {callState === 'idle' && (
+                <button
+                  type="button"
+                  onClick={() => void startOrAnswerCall()}
+                  title={incomingCallPending ? 'Join incoming audio call' : 'Start 1-tap audio call'}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white rounded transition-colors cursor-pointer ${
+                    incomingCallPending
+                      ? 'bg-emerald-600 hover:bg-emerald-700 animate-pulse'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>{incomingCallPending ? 'Answer' : 'Call'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => void sendAction({ type: 'nav', action: 'back' })}
@@ -289,6 +345,9 @@ export function ControllerPanel() {
           </div>
         )}
 
+        {/* Hidden Remote Audio Playback */}
+        <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+
         {/* Live Remote Screen */}
         <div className="relative flex-1 flex flex-col min-h-0">
           <RemoteScreenViewport
@@ -303,6 +362,18 @@ export function ControllerPanel() {
             <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
               {showOverlayControls && (
                 <div className="flex items-center gap-1 bg-slate-950/80 backdrop-blur border border-slate-700/80 rounded-md p-1 shadow-lg">
+                  {callState === 'idle' && (
+                    <button
+                      type="button"
+                      onClick={() => void startOrAnswerCall()}
+                      title={incomingCallPending ? 'Join audio call' : 'Start 1-tap audio call'}
+                      className={`p-1.5 text-white bg-emerald-600 hover:bg-emerald-700 rounded cursor-pointer ${
+                        incomingCallPending ? 'animate-pulse' : ''
+                      }`}
+                    >
+                      <Phone className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void sendAction({ type: 'nav', action: 'back' })}
@@ -366,18 +437,52 @@ export function ControllerPanel() {
               </button>
             </div>
           )}
+
+          {/* Messenger-Style Floating Mini Circle Call Timer + Tap Red Hang-Up */}
+          {callState !== 'idle' && (
+            <div className="absolute bottom-5 right-5 z-30 flex items-center gap-2.5">
+              {showHangUpButton && (
+                <button
+                  type="button"
+                  onClick={() => void hangUp()}
+                  title="End audio call"
+                  aria-label="End audio call"
+                  className="w-11 h-11 rounded-full bg-red-600 hover:bg-red-700 text-white border-2 border-white shadow-lg flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+                >
+                  <PhoneOff className="w-5 h-5" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowHangUpButton((prev) => !prev)}
+                title="Tap to show End Call button"
+                aria-label="Active audio call timer"
+                className={`w-14 h-14 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-white shadow-lg flex flex-col items-center justify-center transition-transform active:scale-95 cursor-pointer select-none ${
+                  callState === 'calling' ? 'animate-pulse' : ''
+                }`}
+              >
+                <Phone className="w-3.5 h-3.5 mb-0.5" />
+                <span className="font-mono text-[11px] font-semibold leading-none">
+                  {callState === 'connected' ? formatCallDuration(elapsedSeconds) : '...'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
-        {errorMessage && (
+        {(errorMessage || voiceError) && (
           <div className="bg-red-950 border-t border-red-800 px-4 py-2 text-xs text-red-200 flex items-center justify-between gap-3">
-            <span>{errorMessage}</span>
-            <button
-              type="button"
-              onClick={() => void handleDisconnect()}
-              className="underline font-medium text-white shrink-0 cursor-pointer"
-            >
-              Close
-            </button>
+            <span>{errorMessage || voiceError}</span>
+            {errorMessage && (
+              <button
+                type="button"
+                onClick={() => void handleDisconnect()}
+                className="underline font-medium text-white shrink-0 cursor-pointer"
+              >
+                Close
+              </button>
+            )}
           </div>
         )}
       </div>

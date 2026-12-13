@@ -60,10 +60,10 @@ jobs:
 
       - name: Build Android Host APK
         working-directory: ./android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Bundle RemoteLink-Host.apk into GitHub Pages
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk dist/RemoteLink-Host.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk dist/RemoteLink-Host.apk
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
