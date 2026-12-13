@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.RemoteLinkHost" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+    <style name="Theme.RemoteLinkHost" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">#F8FAFC</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:colorBackground">#F8FAFC</item>

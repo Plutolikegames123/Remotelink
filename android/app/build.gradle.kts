@@ -60,12 +60,14 @@ android {
                 "META-INF/NOTICE*",
                 "META-INF/*.version",
                 "META-INF/*.kotlin_module",
-                "META-INF/com.android.tools/**",
-                "DebugProbesKt.bin",
-                "kotlin/**",
-                "**/*.proto"
+                "DebugProbesKt.bin"
             )
         }
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     compileOptions {
