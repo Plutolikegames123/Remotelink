@@ -114,7 +114,7 @@ class WebRtcHostManager(
             rawH = m.heightPixels
         }
 
-        val maxLongSide = 1280f
+        val maxLongSide = 960f
         val longSide = maxOf(rawW, rawH).toFloat().coerceAtLeast(1f)
         val scale = if (longSide > maxLongSide) maxLongSide / longSide else 1f
         val targetW = (((rawW * scale).roundToInt() / 2) * 2).coerceAtLeast(360)
@@ -192,7 +192,7 @@ class WebRtcHostManager(
         capturer.initialize(sth, context, source.capturerObserver)
 
         val (capW, capH) = computeCaptureResolution()
-        capturer.startCapture(capW, capH, 30)
+        capturer.startCapture(capW, capH, 24)
 
         val track = pcf.createVideoTrack("remotelink_screen_video", source)
         track.setEnabled(true)
@@ -203,9 +203,9 @@ class WebRtcHostManager(
             val params = rtpSender.parameters
             params.degradationPreference = RtpParameters.DegradationPreference.BALANCED
             for (enc in params.encodings) {
-                enc.maxBitrateBps = 2_500_000
-                enc.minBitrateBps = 300_000
-                enc.maxFramerate = 30
+                enc.maxBitrateBps = 1_800_000
+                enc.minBitrateBps = 30_000
+                enc.maxFramerate = 24
             }
             rtpSender.parameters = params
         }
