@@ -34,22 +34,30 @@ import kotlin.math.roundToInt
 
 class WebRtcHostManager(
     private val context: Context,
-    private val onOfferCreated: (sdp: String, resolution: String) -> Unit,
-    private val onLocalIceCandidate: (IceCandidate) -> Unit,
-    private val onIceStateChanged: (PeerConnection.IceConnectionState) -> Unit,
+    private val onOfferCreated: (connectionToken: String, sdp: String, resolution: String) -> Unit,
+    private val onLocalIceCandidate: (connectionToken: String, IceCandidate) -> Unit,
+    private val onIceStateChanged: (connectionToken: String, PeerConnection.IceConnectionState) -> Unit,
     private val onProjectionRevoked: () -> Unit
 ) {
 
+    // Persistent MediaProjection capture objects (kept alive while Host stays Active/Standby)
     private var eglBase: EglBase? = null
     private var factory: PeerConnectionFactory? = null
-    private var peerConnection: PeerConnection? = null
     private var videoCapturer: VideoCapturer? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var videoSource: VideoSource? = null
     private var videoTrack: VideoTrack? = null
+    private var captureWidth: Int = 720
+    private var captureHeight: Int = 1280
+
+    // Per-session WebRTC connection objects (safely recreated on trusted reconnects)
+    private var peerConnection: PeerConnection? = null
     private var dataChannel: DataChannel? = null
+    private var activeConnectionToken: String? = null
     private var remoteDescriptionSet = false
     private val pendingRemoteIce = mutableListOf<IceCandidate>()
+
+    fun hasActiveCapture(): Boolean = factory != null && videoTrack != null
 
     private suspend fun fetchIceServers(): List<PeerConnection.IceServer> = withContext(Dispatchers.IO) {
         val servers = mutableListOf(
@@ -122,10 +130,9 @@ class WebRtcHostManager(
         return Pair(targetW, targetH)
     }
 
-    suspend fun startSession(mediaProjectionResultData: Intent) {
-        stop()
+    private fun ensureCapturePipeline(mediaProjectionResultData: Intent) {
+        if (hasActiveCapture()) return
 
-        val iceServers = fetchIceServers()
         val initOptions = PeerConnectionFactory.InitializationOptions.builder(context)
             .setEnableInternalTracer(false)
             .createInitializationOptions()
@@ -142,37 +149,6 @@ class WebRtcHostManager(
             .setVideoDecoderFactory(decoderFactory)
             .createPeerConnectionFactory()
         factory = pcf
-
-        val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
-            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
-            iceCandidatePoolSize = 4
-        }
-
-        val pc = pcf.createPeerConnection(rtcConfig, object : PeerConnection.Observer {
-            override fun onIceCandidate(candidate: IceCandidate) {
-                onLocalIceCandidate(candidate)
-            }
-
-            override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState) {
-                onIceStateChanged(newState)
-                if (newState == PeerConnection.IceConnectionState.DISCONNECTED) {
-                    restartIceOffer()
-                }
-            }
-
-            override fun onSignalingChange(state: PeerConnection.SignalingState) {}
-            override fun onIceConnectionReceivingChange(receiving: Boolean) {}
-            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
-            override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
-            override fun onAddStream(stream: MediaStream) {}
-            override fun onRemoveStream(stream: MediaStream) {}
-            override fun onDataChannel(dc: DataChannel) {}
-            override fun onRenegotiationNeeded() {}
-            override fun onAddTrack(receiver: RtpReceiver?, mediaStreams: Array<out MediaStream>?) {}
-        }) ?: throw IllegalStateException("Failed to create PeerConnection")
-
-        peerConnection = pc
 
         val capturer = ScreenCapturerAndroid(
             mediaProjectionResultData,
@@ -192,11 +168,64 @@ class WebRtcHostManager(
         capturer.initialize(sth, context, source.capturerObserver)
 
         val (capW, capH) = computeCaptureResolution()
+        captureWidth = capW
+        captureHeight = capH
         capturer.startCapture(capW, capH, 24)
 
         val track = pcf.createVideoTrack("remotelink_screen_video", source)
         track.setEnabled(true)
         videoTrack = track
+    }
+
+    suspend fun startSession(connectionToken: String, mediaProjectionResultData: Intent?) {
+        closePeerConnectionOnly()
+
+        if (!hasActiveCapture()) {
+            val intentData = mediaProjectionResultData
+                ?: throw IllegalStateException("Screen capture permission is required.")
+            ensureCapturePipeline(intentData)
+        }
+
+        val pcf = factory ?: throw IllegalStateException("Capture factory unavailable")
+        val track = videoTrack ?: throw IllegalStateException("Video track unavailable")
+        track.setEnabled(true)
+
+        val iceServers = fetchIceServers()
+        val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            iceCandidatePoolSize = 4
+        }
+
+        activeConnectionToken = connectionToken
+
+        val pc = pcf.createPeerConnection(rtcConfig, object : PeerConnection.Observer {
+            override fun onIceCandidate(candidate: IceCandidate) {
+                if (activeConnectionToken == connectionToken) {
+                    onLocalIceCandidate(connectionToken, candidate)
+                }
+            }
+
+            override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState) {
+                if (activeConnectionToken != connectionToken) return
+                onIceStateChanged(connectionToken, newState)
+                if (newState == PeerConnection.IceConnectionState.DISCONNECTED) {
+                    restartIceOffer(connectionToken)
+                }
+            }
+
+            override fun onSignalingChange(state: PeerConnection.SignalingState) {}
+            override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
+            override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
+            override fun onAddStream(stream: MediaStream) {}
+            override fun onRemoveStream(stream: MediaStream) {}
+            override fun onDataChannel(dc: DataChannel) {}
+            override fun onRenegotiationNeeded() {}
+            override fun onAddTrack(receiver: RtpReceiver?, mediaStreams: Array<out MediaStream>?) {}
+        }) ?: throw IllegalStateException("Failed to create PeerConnection")
+
+        peerConnection = pc
 
         val sender: RtpSender? = pc.addTrack(track, listOf("remotelink_stream"))
         sender?.let { rtpSender ->
@@ -225,16 +254,21 @@ class WebRtcHostManager(
             }
         })
 
-        createAndSendOffer(pc, "${capW}x${capH}", iceRestart = false)
+        createAndSendOffer(pc, connectionToken, "${captureWidth}x${captureHeight}", iceRestart = false)
     }
 
-    private fun restartIceOffer() {
+    private fun restartIceOffer(connectionToken: String) {
         val pc = peerConnection ?: return
-        val (capW, capH) = computeCaptureResolution()
-        createAndSendOffer(pc, "${capW}x${capH}", iceRestart = true)
+        if (activeConnectionToken != connectionToken) return
+        createAndSendOffer(pc, connectionToken, "${captureWidth}x${captureHeight}", iceRestart = true)
     }
 
-    private fun createAndSendOffer(pc: PeerConnection, resolution: String, iceRestart: Boolean) {
+    private fun createAndSendOffer(
+        pc: PeerConnection,
+        connectionToken: String,
+        resolution: String,
+        iceRestart: Boolean
+    ) {
         val constraints = MediaConstraints().apply {
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "false"))
@@ -248,7 +282,9 @@ class WebRtcHostManager(
                 pc.setLocalDescription(object : SdpObserver {
                     override fun onCreateSuccess(p0: SessionDescription?) {}
                     override fun onSetSuccess() {
-                        onOfferCreated(sdp.description, resolution)
+                        if (activeConnectionToken == connectionToken) {
+                            onOfferCreated(connectionToken, sdp.description, resolution)
+                        }
                     }
                     override fun onCreateFailure(err: String?) {}
                     override fun onSetFailure(err: String?) {}
@@ -290,13 +326,22 @@ class WebRtcHostManager(
         }
     }
 
-    fun stop() {
+    fun closePeerConnectionOnly() {
+        activeConnectionToken = null
         remoteDescriptionSet = false
         synchronized(pendingRemoteIce) {
             pendingRemoteIce.clear()
         }
+        runCatching { videoTrack?.setEnabled(false) }
+        runCatching { dataChannel?.unregisterObserver() }
         runCatching { dataChannel?.close() }
         dataChannel = null
+        runCatching { peerConnection?.close() }
+        peerConnection = null
+    }
+
+    fun stop() {
+        closePeerConnectionOnly()
         runCatching { videoCapturer?.stopCapture() }
         runCatching { videoCapturer?.dispose() }
         videoCapturer = null
@@ -306,8 +351,6 @@ class WebRtcHostManager(
         videoSource = null
         runCatching { surfaceTextureHelper?.dispose() }
         surfaceTextureHelper = null
-        runCatching { peerConnection?.close() }
-        peerConnection = null
         runCatching { factory?.dispose() }
         factory = null
         runCatching { eglBase?.release() }

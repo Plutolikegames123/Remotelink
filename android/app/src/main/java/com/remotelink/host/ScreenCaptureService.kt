@@ -17,10 +17,13 @@ import androidx.core.content.ContextCompat
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.PeerConnection
@@ -29,17 +32,25 @@ class ScreenCaptureService : Service() {
 
     companion object {
         const val ACTION_START = "com.remotelink.host.ACTION_START_SHARING"
+        const val ACTION_APPROVE_SESSION = "com.remotelink.host.ACTION_APPROVE_SESSION"
         const val ACTION_STOP = "com.remotelink.host.ACTION_STOP_SHARING"
         const val EXTRA_RESULT_DATA = "extra_result_data"
         const val EXTRA_SESSION_ID = "extra_session_id"
         const val EXTRA_HOST_ID = "extra_host_id"
         const val EXTRA_CONTROLLER_LABEL = "extra_controller_label"
+        const val EXTRA_CONTROLLER_UID = "extra_controller_uid"
 
         private const val CHANNEL_ID = "remotelink_sharing_channel"
         private const val NOTIFICATION_ID = 4102
 
         private val _isSharing = MutableStateFlow(false)
         val isSharing: StateFlow<Boolean> = _isSharing
+
+        private val _isStandbyReady = MutableStateFlow(false)
+        val isStandbyReady: StateFlow<Boolean> = _isStandbyReady
+
+        private val _trustedControllerUid = MutableStateFlow<String?>(null)
+        val trustedControllerUid: StateFlow<String?> = _trustedControllerUid
 
         private val _activeController = MutableStateFlow<String?>(null)
         val activeController: StateFlow<String?> = _activeController
@@ -49,21 +60,28 @@ class ScreenCaptureService : Service() {
 
         private val _pendingIncomingCall = MutableStateFlow<VoiceCallDoc?>(null)
         val pendingIncomingCall: StateFlow<VoiceCallDoc?> = _pendingIncomingCall
+
+        private val _deactivatedByServiceCount = MutableStateFlow(0)
+        val deactivatedByServiceCount: StateFlow<Int> = _deactivatedByServiceCount
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val signalingManager = FirebaseSignalingManager()
     private val voiceWatchManager = FirebaseSignalingManager()
+    private val standbySignalingManager = FirebaseSignalingManager()
+
     private var webRtcManager: WebRtcHostManager? = null
     private var hostIdManager: HostIdManager? = null
+    private var standbyHeartbeatJob: Job? = null
 
     private var currentSessionId: String? = null
     private var currentHostId: String? = null
     private var lastAppliedAnswer: String = ""
     private var handledCallId: String = ""
+    private var autoReconnectingSessionId: String? = null
 
     @Volatile
-    private var isStopping = false
+    private var isStoppingAll = false
 
     override fun onCreate() {
         super.onCreate()
@@ -87,26 +105,46 @@ class ScreenCaptureService : Service() {
                 val sessionId = intent.getStringExtra(EXTRA_SESSION_ID) ?: ""
                 val hostId = intent.getStringExtra(EXTRA_HOST_ID) ?: ""
                 val controllerLabel = intent.getStringExtra(EXTRA_CONTROLLER_LABEL) ?: "Remote Controller"
+                val controllerUid = intent.getStringExtra(EXTRA_CONTROLLER_UID) ?: ""
 
-                if (resultData == null || sessionId.isEmpty() || hostId.isEmpty()) {
+                if (resultData == null || sessionId.isEmpty() || hostId.isEmpty() || controllerUid.isEmpty()) {
                     stopSelf()
                     return START_NOT_STICKY
                 }
 
-                isStopping = false
-                signalingManager.stopAll()
-                voiceWatchManager.stopAll()
-                webRtcManager?.stop()
-                webRtcManager = null
+                isStoppingAll = false
+                currentHostId = hostId
+                _trustedControllerUid.value = controllerUid
+                _isStandbyReady.value = true
 
-                startForegroundNotification(controllerLabel)
+                startForegroundNotification("$controllerLabel is viewing & controlling this phone")
+                startServiceHeartbeat(hostId)
+                startStandbyTrustedListener(hostId)
                 beginStreamingSession(sessionId, hostId, controllerLabel, resultData)
+            }
+            ACTION_APPROVE_SESSION -> {
+                val sessionId = intent.getStringExtra(EXTRA_SESSION_ID) ?: ""
+                val hostId = intent.getStringExtra(EXTRA_HOST_ID) ?: currentHostId ?: ""
+                val controllerLabel = intent.getStringExtra(EXTRA_CONTROLLER_LABEL) ?: "Remote Controller"
+                val controllerUid = intent.getStringExtra(EXTRA_CONTROLLER_UID) ?: ""
+
+                if (sessionId.isEmpty() || hostId.isEmpty() || controllerUid.isEmpty() || webRtcManager?.hasActiveCapture() != true) {
+                    return START_NOT_STICKY
+                }
+
+                isStoppingAll = false
+                currentHostId = hostId
+                _trustedControllerUid.value = controllerUid
+                _isStandbyReady.value = true
+
+                updateNotification("$controllerLabel is viewing & controlling this phone")
+                beginStreamingSession(sessionId, hostId, controllerLabel, null)
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun startForegroundNotification(controllerLabel: String) {
+    private fun buildNotification(text: String): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -121,16 +159,19 @@ class ScreenCaptureService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("RemoteLink Active")
-            .setContentText("$controllerLabel is viewing & controlling this phone")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openAppIntent)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Deactivate", stopIntent)
             .build()
+    }
 
+    private fun startForegroundNotification(text: String) {
+        val notification = buildNotification(text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -142,43 +183,31 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun beginStreamingSession(
-        sessionId: String,
-        hostId: String,
-        controllerLabel: String,
-        mediaProjectionResultData: Intent
-    ) {
-        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: run {
-            stopSharingAndCleanup("Host unauthenticated")
-            return
-        }
+    private fun updateNotification(text: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID, buildNotification(text))
+    }
 
-        currentSessionId = sessionId
-        currentHostId = hostId
-        lastAppliedAnswer = ""
-        handledCallId = ""
-        _isSharing.value = true
-        _activeController.value = controllerLabel
-        _activeSessionId.value = sessionId
-        _pendingIncomingCall.value = null
-        RemoteControlAccessibilityService.isRemoteSessionAuthorized = true
+    private fun ensureWebRtcManager(): WebRtcHostManager {
+        webRtcManager?.let { return it }
 
-        val rtc = WebRtcHostManager(
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
+        val created = WebRtcHostManager(
             context = applicationContext,
-            onOfferCreated = { sdp, resolution ->
-                if (isStopping) return@WebRtcHostManager
+            onOfferCreated = { connectionToken, sdp, resolution ->
+                if (isStoppingAll || currentSessionId != connectionToken) return@WebRtcHostManager
                 serviceScope.launch {
                     runCatching {
-                        signalingManager.publishOffer(sessionId, sdp, resolution)
+                        signalingManager.publishOffer(connectionToken, sdp, resolution)
                     }
                 }
             },
-            onLocalIceCandidate = { cand ->
-                if (isStopping) return@WebRtcHostManager
+            onLocalIceCandidate = { connectionToken, cand ->
+                if (isStoppingAll || currentSessionId != connectionToken || uid.isEmpty()) return@WebRtcHostManager
                 serviceScope.launch {
                     runCatching {
                         signalingManager.addHostIceCandidate(
-                            sessionId = sessionId,
+                            sessionId = connectionToken,
                             hostUid = uid,
                             candidate = cand.sdp,
                             sdpMid = cand.sdpMid ?: "0",
@@ -187,12 +216,13 @@ class ScreenCaptureService : Service() {
                     }
                 }
             },
-            onIceStateChanged = { state ->
+            onIceStateChanged = { connectionToken, state ->
+                if (isStoppingAll || currentSessionId != connectionToken) return@WebRtcHostManager
                 if (state == PeerConnection.IceConnectionState.CLOSED ||
                     state == PeerConnection.IceConnectionState.FAILED
                 ) {
                     serviceScope.launch {
-                        stopSharingAndCleanup("WebRTC connection closed")
+                        enterStandbyMode("Connection dropped — ready for reconnect")
                     }
                 }
             },
@@ -202,7 +232,38 @@ class ScreenCaptureService : Service() {
                 }
             }
         )
-        webRtcManager = rtc
+        webRtcManager = created
+        return created
+    }
+
+    private fun beginStreamingSession(
+        sessionId: String,
+        hostId: String,
+        controllerLabel: String,
+        mediaProjectionResultData: Intent?
+    ) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: run {
+            stopSharingAndCleanup("Host unauthenticated")
+            return
+        }
+
+        signalingManager.stopAll()
+        voiceWatchManager.stopAll()
+
+        currentSessionId = sessionId
+        currentHostId = hostId
+        lastAppliedAnswer = ""
+        handledCallId = ""
+        _isSharing.value = true
+        _isStandbyReady.value = true
+        _activeController.value = controllerLabel
+        _activeSessionId.value = sessionId
+        _pendingIncomingCall.value = null
+        RemoteControlAccessibilityService.isRemoteSessionAuthorized = true
+
+        updateNotification("$controllerLabel is viewing & controlling this phone")
+
+        val rtc = ensureWebRtcManager()
 
         serviceScope.launch {
             runCatching {
@@ -211,14 +272,18 @@ class ScreenCaptureService : Service() {
                     sharingActive = true,
                     accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
                 )
-                rtc.startSession(mediaProjectionResultData)
+                rtc.startSession(sessionId, mediaProjectionResultData)
             }.onFailure {
-                stopSharingAndCleanup("Failed to start screen capture")
+                if (rtc.hasActiveCapture()) {
+                    enterStandbyMode("Stream interrupted — ready for reconnect")
+                } else {
+                    stopSharingAndCleanup("Failed to start screen capture")
+                }
             }
         }
 
         signalingManager.listenForControllerIce(sessionId) { cand ->
-            if (!isStopping) {
+            if (!isStoppingAll && currentSessionId == sessionId) {
                 webRtcManager?.addRemoteIceCandidate(cand)
             }
         }
@@ -226,8 +291,9 @@ class ScreenCaptureService : Service() {
         signalingManager.listenToSingleSession(
             sessionId = sessionId,
             onSessionChanged = { session ->
+                if (isStoppingAll || currentSessionId != sessionId) return@listenToSingleSession
                 if (session == null) {
-                    stopSharingAndCleanup("Session ended")
+                    enterStandbyMode("Session ended — ready for reconnect")
                     return@listenToSingleSession
                 }
                 if (session.answerType == "answer" &&
@@ -239,13 +305,15 @@ class ScreenCaptureService : Service() {
                 }
             },
             onError = {
-                stopSharingAndCleanup("Signaling connection lost")
+                if (!isStoppingAll && currentSessionId == sessionId) {
+                    enterStandbyMode("Signaling interrupted — ready for reconnect")
+                }
             }
         )
 
         // Listen for incoming 1-tap audio calls from the controller during this session
         voiceWatchManager.listenToVoiceCall(sessionId) { voiceDoc ->
-            if (isStopping) return@listenToVoiceCall
+            if (isStoppingAll || currentSessionId != sessionId) return@listenToVoiceCall
             if (voiceDoc == null || voiceDoc.status == "ended") {
                 _pendingIncomingCall.value = null
                 return@listenToVoiceCall
@@ -276,10 +344,75 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun stopSharingAndCleanup(reason: String) {
-        if (isStopping) return
-        isStopping = true
+    private fun startStandbyTrustedListener(hostId: String) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        standbySignalingManager.stopAll()
+        standbySignalingManager.listenForHostSessions(
+            hostUid = uid,
+            hostId = hostId,
+            onSessionChanged = { session ->
+                if (isStoppingAll || !_isStandbyReady.value) return@listenForHostSessions
+                val trustedUid = _trustedControllerUid.value ?: return@listenForHostSessions
+                if (session != null &&
+                    session.status == "pending" &&
+                    !_isSharing.value &&
+                    currentSessionId == null &&
+                    session.controllerUid == trustedUid &&
+                    autoReconnectingSessionId != session.sessionId &&
+                    webRtcManager?.hasActiveCapture() == true
+                ) {
+                    autoReconnectingSessionId = session.sessionId
+                    serviceScope.launch {
+                        runCatching {
+                            signalingManager.approveSession(session.sessionId)
+                        }.onSuccess {
+                            if (!isStoppingAll && _isStandbyReady.value && currentSessionId == null) {
+                                beginStreamingSession(
+                                    sessionId = session.sessionId,
+                                    hostId = hostId,
+                                    controllerLabel = session.controllerLabel,
+                                    mediaProjectionResultData = null
+                                )
+                            }
+                        }.onFailure {
+                            autoReconnectingSessionId = null
+                        }
+                    }
+                }
+            },
+            onError = {
+                // Standby listener stays armed; temporary offline errors recover on reconnect
+            }
+        )
+    }
 
+    private fun startServiceHeartbeat(hostId: String) {
+        standbyHeartbeatJob?.cancel()
+        standbyHeartbeatJob = serviceScope.launch {
+            while (isActive && !isStoppingAll && _isStandbyReady.value) {
+                delay(45_000L)
+                if (isStoppingAll || !_isStandbyReady.value) break
+                runCatching {
+                    hostIdManager?.updateHeartbeat(
+                        hostId = hostId,
+                        online = true,
+                        sharingActive = _isSharing.value,
+                        accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
+                    )
+                }
+            }
+        }
+    }
+
+    private fun enterStandbyMode(reason: String) {
+        if (isStoppingAll) return
+        val endedSessionId = currentSessionId
+        val hostId = currentHostId
+
+        if (endedSessionId == null && !_isSharing.value) return
+
+        currentSessionId = null
+        autoReconnectingSessionId = null
         RemoteControlAccessibilityService.isRemoteSessionAuthorized = false
         _isSharing.value = false
         _activeController.value = null
@@ -288,14 +421,59 @@ class ScreenCaptureService : Service() {
 
         VoiceCallService.hangUp(applicationContext)
 
+        signalingManager.stopAll()
+        voiceWatchManager.stopAll()
+        webRtcManager?.closePeerConnectionOnly()
+
+        updateNotification("Trusted device can reconnect anytime · Tap Deactivate to turn off")
+
+        serviceScope.launch {
+            if (!endedSessionId.isNullOrEmpty()) {
+                runCatching { signalingManager.endSession(endedSessionId, reason) }
+            }
+            if (!hostId.isNullOrEmpty()) {
+                runCatching {
+                    hostIdManager?.updateHeartbeat(
+                        hostId = hostId,
+                        online = true,
+                        sharingActive = false,
+                        accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
+                    )
+                }
+            }
+        }
+    }
+
+    private fun stopSharingAndCleanup(reason: String) {
+        if (isStoppingAll) return
+        isStoppingAll = true
+
+        RemoteControlAccessibilityService.isRemoteSessionAuthorized = false
+        _isSharing.value = false
+        _isStandbyReady.value = false
+        _trustedControllerUid.value = null
+        _activeController.value = null
+        _activeSessionId.value = null
+        _pendingIncomingCall.value = null
+        _deactivatedByServiceCount.value = _deactivatedByServiceCount.value + 1
+
+        VoiceCallService.hangUp(applicationContext)
+
+        standbyHeartbeatJob?.cancel()
+        standbyHeartbeatJob = null
+
         val sessionId = currentSessionId
         val hostId = currentHostId
         currentSessionId = null
+        autoReconnectingSessionId = null
 
         signalingManager.stopAll()
         voiceWatchManager.stopAll()
+        standbySignalingManager.stopAll()
         webRtcManager?.stop()
         webRtcManager = null
+
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
 
         serviceScope.launch {
             try {
@@ -303,10 +481,14 @@ class ScreenCaptureService : Service() {
                     if (!sessionId.isNullOrEmpty()) {
                         runCatching { signalingManager.endSession(sessionId, reason) }
                     }
+                    if (!uid.isNullOrEmpty() && !hostId.isNullOrEmpty()) {
+                        runCatching { signalingManager.endAllOpenSessionsForHost(uid, hostId, reason) }
+                    }
                     if (!hostId.isNullOrEmpty()) {
                         runCatching {
-                            hostIdManager?.updateSharingStatus(
+                            hostIdManager?.updateHeartbeat(
                                 hostId = hostId,
+                                online = false,
                                 sharingActive = false,
                                 accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
                             )
@@ -328,22 +510,26 @@ class ScreenCaptureService : Service() {
                 "RemoteLink Screen Sharing",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Visible indicator whenever your screen is being shared or controlled."
+                description = "Visible indicator whenever your screen is being shared or ready for trusted reconnect."
             }
             nm.createNotificationChannel(channel)
         }
     }
 
     override fun onDestroy() {
-        isStopping = true
+        isStoppingAll = true
         RemoteControlAccessibilityService.isRemoteSessionAuthorized = false
         _isSharing.value = false
+        _isStandbyReady.value = false
+        _trustedControllerUid.value = null
         _activeController.value = null
         _activeSessionId.value = null
         _pendingIncomingCall.value = null
         VoiceCallService.hangUp(applicationContext)
+        standbyHeartbeatJob?.cancel()
         signalingManager.stopAll()
         voiceWatchManager.stopAll()
+        standbySignalingManager.stopAll()
         webRtcManager?.stop()
         webRtcManager = null
         serviceScope.cancel()

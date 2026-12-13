@@ -9,13 +9,48 @@ import {
   Minimize2,
   Phone,
   PhoneOff,
+  Smartphone,
   Square,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useRemoteSession } from '../hooks/useRemoteSession';
 import { useVoiceCall } from '../hooks/useVoiceCall';
 import { getDirectApkUrl } from '../lib/apkDownload';
 import { RemoteScreenViewport } from './RemoteScreenViewport';
+
+interface RecentConnectedDevice {
+  hostId: string;
+  deviceName: string;
+  lastConnectedAt: number;
+}
+
+const RECENT_DEVICES_KEY = 'remotelink_recent_devices_v1';
+
+function loadRecentDevices(): RecentConnectedDevice[] {
+  try {
+    const raw = localStorage.getItem(RECENT_DEVICES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (d): d is RecentConnectedDevice =>
+          Boolean(d && typeof d.hostId === 'string' && typeof d.deviceName === 'string')
+      )
+      .slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentDevices(list: RecentConnectedDevice[]): void {
+  try {
+    localStorage.setItem(RECENT_DEVICES_KEY, JSON.stringify(list.slice(0, 5)));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function formatCallDuration(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
@@ -41,6 +76,9 @@ export function ControllerPanel() {
   } = useRemoteSession();
 
   const [hostIdInput, setHostIdInput] = useState('');
+  const [recentDevices, setRecentDevices] = useState<RecentConnectedDevice[]>(() =>
+    loadRecentDevices()
+  );
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isExpandedFallback, setIsExpandedFallback] = useState(false);
   const [showOverlayControls, setShowOverlayControls] = useState(true);
@@ -90,6 +128,21 @@ export function ControllerPanel() {
       setShowHangUpButton(false);
     }
   }, [callState]);
+
+  useEffect(() => {
+    if (phase === 'connected' && activeSession?.hostId) {
+      const hostId = activeSession.hostId;
+      const deviceName = activeHost?.deviceName || `Phone ${hostId}`;
+      setRecentDevices((prev) => {
+        const next: RecentConnectedDevice[] = [
+          { hostId, deviceName, lastConnectedAt: Date.now() },
+          ...prev.filter((d) => d.hostId !== hostId),
+        ].slice(0, 5);
+        saveRecentDevices(next);
+        return next;
+      });
+    }
+  }, [activeHost?.deviceName, activeSession?.hostId, phase]);
 
   useEffect(() => {
     const syncFullscreen = () => {
@@ -548,6 +601,55 @@ export function ControllerPanel() {
             <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2 leading-relaxed">
               {errorMessage}
             </p>
+          )}
+
+          {recentDevices.length > 0 && (
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <p className="text-xs font-medium text-slate-600">
+                Connected devices (tap to reconnect)
+              </p>
+              <div className="space-y-1.5">
+                {recentDevices.map((dev) => (
+                  <div
+                    key={dev.hostId}
+                    className="flex items-center gap-1.5"
+                  >
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setHostIdInput(dev.hostId);
+                        void connectToHost(dev.hostId);
+                      }}
+                      className="flex-1 flex items-center justify-between px-3 py-2 text-left text-xs bg-slate-50 hover:bg-slate-100 disabled:opacity-50 border border-slate-200 rounded-md transition-colors cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2 font-medium text-slate-900 truncate">
+                        <Smartphone className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <span className="truncate">{dev.deviceName}</span>
+                      </span>
+                      <span className="font-mono font-semibold text-slate-700 ml-2 shrink-0">
+                        ID {dev.hostId}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      aria-label={`Remove ${dev.deviceName}`}
+                      onClick={() => {
+                        setRecentDevices((prev) => {
+                          const next = prev.filter((d) => d.hostId !== dev.hostId);
+                          saveRecentDevices(next);
+                          return next;
+                        });
+                      }}
+                      className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </section>
 

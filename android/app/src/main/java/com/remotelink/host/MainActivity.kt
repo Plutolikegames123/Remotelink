@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private var callTimerJob: Job? = null
     private var pendingAutoCallAction: (() -> Unit)? = null
     private var inAppHangUpExpanded = false
+    private var lastObservedDeactivateCount = 0
 
     // Automatic first-launch permission sequence flags
     private var isRuntimePromptInFlight = false
@@ -120,6 +121,7 @@ class MainActivity : ComponentActivity() {
                     putExtra(ScreenCaptureService.EXTRA_SESSION_ID, session.sessionId)
                     putExtra(ScreenCaptureService.EXTRA_HOST_ID, hostId)
                     putExtra(ScreenCaptureService.EXTRA_CONTROLLER_LABEL, session.controllerLabel)
+                    putExtra(ScreenCaptureService.EXTRA_CONTROLLER_UID, session.controllerUid)
                 }
                 ContextCompat.startForegroundService(this@MainActivity, serviceIntent)
                 pendingSession = null
@@ -148,10 +150,11 @@ class MainActivity : ComponentActivity() {
             setStroke((2 * resources.displayMetrics.density).toInt(), Color.WHITE)
         }
 
+        lastObservedDeactivateCount = ScreenCaptureService.deactivatedByServiceCount.value
         hostIdManager = HostIdManager(applicationContext)
         binding.edtHostId.setText(hostIdManager.getSavedHostId())
 
-        if (ScreenCaptureService.isSharing.value) {
+        if (ScreenCaptureService.isSharing.value || ScreenCaptureService.isStandbyReady.value) {
             isActivated = true
             currentHostId = hostIdManager.getSavedHostId()
             binding.edtHostId.isEnabled = false
@@ -276,7 +279,12 @@ class MainActivity : ComponentActivity() {
             }.onSuccess {
                 binding.txtAccountStatus.text = "Connected to RemoteLink network"
                 binding.btnToggleOnline.isEnabled = true
-                if (!isActivated) {
+                val uid = auth.currentUser?.uid
+                val hostId = currentHostId
+                if (isActivated && uid != null && hostId != null) {
+                    startHeartbeatAndSignaling(uid, hostId)
+                    updateActivatedStatusText()
+                } else if (!isActivated) {
                     binding.txtConnectionStatus.text = "Status: Inactive (Tap ACTIVATE to allow connections)"
                 }
             }.onFailure { err ->
@@ -331,9 +339,33 @@ class MainActivity : ComponentActivity() {
         }
 
         binding.btnApprove.setOnClickListener {
-            if (pendingSession == null || !isActivated) return@setOnClickListener
-            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+            val session = pendingSession ?: return@setOnClickListener
+            val hostId = currentHostId ?: return@setOnClickListener
+            if (!isActivated) return@setOnClickListener
+
+            if (ScreenCaptureService.isStandbyReady.value) {
+                lifecycleScope.launch {
+                    runCatching {
+                        signalingManager.approveSession(session.sessionId)
+                    }.onSuccess {
+                        val approveIntent = Intent(this@MainActivity, ScreenCaptureService::class.java).apply {
+                            action = ScreenCaptureService.ACTION_APPROVE_SESSION
+                            putExtra(ScreenCaptureService.EXTRA_SESSION_ID, session.sessionId)
+                            putExtra(ScreenCaptureService.EXTRA_HOST_ID, hostId)
+                            putExtra(ScreenCaptureService.EXTRA_CONTROLLER_LABEL, session.controllerLabel)
+                            putExtra(ScreenCaptureService.EXTRA_CONTROLLER_UID, session.controllerUid)
+                        }
+                        ContextCompat.startForegroundService(this@MainActivity, approveIntent)
+                        pendingSession = null
+                        binding.cardPendingRequest.visibility = View.GONE
+                    }.onFailure { err ->
+                        Toast.makeText(this@MainActivity, "Approval failed: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } else {
+                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+            }
         }
 
         binding.btnReject.setOnClickListener {
@@ -381,16 +413,57 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun updateActivatedStatusText() {
+        if (!isActivated) {
+            binding.txtConnectionStatus.text = "Status: Inactive"
+            return
+        }
+        val hostId = currentHostId ?: ""
+        binding.txtConnectionStatus.text = when {
+            ScreenCaptureService.isSharing.value ->
+                "Status: Connected — ${ScreenCaptureService.activeController.value ?: "Controller"} is active"
+            ScreenCaptureService.isStandbyReady.value ->
+                "Status: Active — Trusted device can reconnect anytime (ID $hostId)"
+            else ->
+                "Status: Active — ID $hostId ready for connections"
+        }
+    }
+
     private fun observeStates() {
         lifecycleScope.launch {
             ScreenCaptureService.isSharing.collectLatest { sharing ->
                 binding.cardActiveSharing.visibility = if (sharing) View.VISIBLE else View.GONE
                 val ctrl = ScreenCaptureService.activeController.value ?: "Remote Controller"
                 binding.txtActiveController.text = "$ctrl is controlling this phone. Tap DEACTIVATE below to disconnect."
-                if (!sharing && isActivated && currentHostId != null) {
-                    binding.txtConnectionStatus.text = "Status: Active — ID ${currentHostId} ready for connections"
-                }
+                updateActivatedStatusText()
                 updateCallUi()
+            }
+        }
+
+        lifecycleScope.launch {
+            ScreenCaptureService.isStandbyReady.collectLatest {
+                updateActivatedStatusText()
+            }
+        }
+
+        lifecycleScope.launch {
+            ScreenCaptureService.deactivatedByServiceCount.collectLatest { count ->
+                if (count > lastObservedDeactivateCount) {
+                    lastObservedDeactivateCount = count
+                    if (isActivated) {
+                        isActivated = false
+                        heartbeatJob?.cancel()
+                        heartbeatJob = null
+                        signalingManager.stopAll()
+                        pendingSession = null
+                        binding.cardPendingRequest.visibility = View.GONE
+                        binding.cardActiveSharing.visibility = View.GONE
+                        binding.edtHostId.isEnabled = true
+                        binding.btnRandomHostId.isEnabled = true
+                        syncActivationButtonUi()
+                        binding.txtConnectionStatus.text = "Status: Inactive"
+                    }
+                }
             }
         }
 
@@ -572,7 +645,7 @@ class MainActivity : ComponentActivity() {
             val stopIntent = Intent(this, ScreenCaptureService::class.java).apply {
                 action = ScreenCaptureService.ACTION_STOP
             }
-            if (ScreenCaptureService.isSharing.value) {
+            if (ScreenCaptureService.isSharing.value || ScreenCaptureService.isStandbyReady.value) {
                 startService(stopIntent)
             } else {
                 stopService(Intent(this, ScreenCaptureService::class.java))
@@ -615,12 +688,21 @@ class MainActivity : ComponentActivity() {
             hostId = hostId,
             onSessionChanged = { session ->
                 if (!isActivated) return@listenForHostSessions
-                if (session != null && session.status == "pending" && !ScreenCaptureService.isSharing.value) {
+                val trustedUid = ScreenCaptureService.trustedControllerUid.value
+                val isTrustedReconnect = ScreenCaptureService.isStandbyReady.value &&
+                    session != null &&
+                    session.controllerUid == trustedUid
+
+                if (session != null &&
+                    session.status == "pending" &&
+                    !ScreenCaptureService.isSharing.value &&
+                    !isTrustedReconnect
+                ) {
                     pendingSession = session
                     binding.txtPendingRequester.text =
                         "${session.controllerLabel} wants to view and control your phone."
                     binding.cardPendingRequest.visibility = View.VISIBLE
-                } else if (session == null && pendingSession != null) {
+                } else if ((session == null || isTrustedReconnect) && pendingSession != null) {
                     pendingSession = null
                     binding.cardPendingRequest.visibility = View.GONE
                 }
