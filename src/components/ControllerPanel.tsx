@@ -111,9 +111,10 @@ export function ControllerPanel() {
             {authError}
           </p>
           <ol className="list-decimal list-inside text-sm text-slate-700 space-y-1.5">
-            <li>Open the Firebase Sign-in Providers link below.</li>
-            <li>Select <strong>Anonymous</strong>, turn on <strong>Enable</strong>, and tap <strong>Save</strong>.</li>
-            <li>Come back here and tap <strong>Retry Connection</strong>.</li>
+            <li>On the device signed in with the Firebase project owner Google account, tap <strong>Open Firebase Providers</strong> below.</li>
+            <li>Tap <strong>Add new provider</strong> (under Sign-in method), then choose <strong>Anonymous</strong>.</li>
+            <li>Turn on the <strong>Enable</strong> switch and tap <strong>Save</strong>.</li>
+            <li>Return to both phones and tap <strong>Retry Connection</strong> (only needed once ever).</li>
           </ol>
           <div className="flex flex-col sm:flex-row gap-2 pt-1">
             <a
