@@ -130,4 +130,19 @@ class HostIdManager(private val context: Context) {
             )
         ).await()
     }
+
+    suspend fun updateSharingStatus(
+        hostId: String,
+        sharingActive: Boolean,
+        accessibilityEnabled: Boolean
+    ) {
+        db.collection("hosts").document(hostId).update(
+            mapOf(
+                "sharingActive" to sharingActive,
+                "accessibilityEnabled" to accessibilityEnabled,
+                "lastHeartbeat" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
 }

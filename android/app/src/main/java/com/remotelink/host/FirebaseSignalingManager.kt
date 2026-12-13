@@ -14,7 +14,8 @@ data class RemoteSessionDoc(
     val controllerLabel: String,
     val status: String,
     val answerSdp: String,
-    val answerType: String
+    val answerType: String,
+    val createdAtMs: Long
 )
 
 data class RemoteIceCandidate(
@@ -31,6 +32,7 @@ class FirebaseSignalingManager {
     }
 
     private var sessionsListener: ListenerRegistration? = null
+    private var singleSessionListener: ListenerRegistration? = null
     private var iceListener: ListenerRegistration? = null
 
     fun listenForHostSessions(
@@ -44,14 +46,61 @@ class FirebaseSignalingManager {
             .whereEqualTo("hostUid", hostUid)
             .whereEqualTo("hostId", hostId)
             .whereIn("status", listOf("pending", "approved", "active"))
-            .limit(5)
+            .limit(10)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     onError(error)
                     return@addSnapshotListener
                 }
-                val doc = snapshot?.documents?.firstOrNull()
+                val docs = snapshot?.documents.orEmpty().filter { it.exists() }
+                if (docs.isEmpty()) {
+                    onSessionChanged(null)
+                    return@addSnapshotListener
+                }
+
+                val mapped = docs.map { doc ->
+                    RemoteSessionDoc(
+                        sessionId = doc.getString("sessionId") ?: doc.id,
+                        hostId = doc.getString("hostId") ?: "",
+                        hostUid = doc.getString("hostUid") ?: "",
+                        controllerUid = doc.getString("controllerUid") ?: "",
+                        controllerLabel = doc.getString("controllerLabel") ?: "Remote Controller",
+                        status = doc.getString("status") ?: "",
+                        answerSdp = doc.getString("answerSdp") ?: "",
+                        answerType = doc.getString("answerType") ?: "",
+                        createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+                    )
+                }
+
+                // Prefer newest pending session when waiting to approve
+                val selected = mapped
+                    .filter { it.status == "pending" }
+                    .maxByOrNull { it.createdAtMs }
+                    ?: mapped.maxByOrNull { it.createdAtMs }
+
+                onSessionChanged(selected)
+            }
+    }
+
+    fun listenToSingleSession(
+        sessionId: String,
+        onSessionChanged: (RemoteSessionDoc?) -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        singleSessionListener?.remove()
+        singleSessionListener = db.collection("sessions")
+            .document(sessionId)
+            .addSnapshotListener { doc, error ->
+                if (error != null) {
+                    onError(error)
+                    return@addSnapshotListener
+                }
                 if (doc == null || !doc.exists()) {
+                    onSessionChanged(null)
+                    return@addSnapshotListener
+                }
+                val status = doc.getString("status") ?: ""
+                if (status in listOf("ended", "rejected", "expired")) {
                     onSessionChanged(null)
                     return@addSnapshotListener
                 }
@@ -62,9 +111,10 @@ class FirebaseSignalingManager {
                         hostUid = doc.getString("hostUid") ?: "",
                         controllerUid = doc.getString("controllerUid") ?: "",
                         controllerLabel = doc.getString("controllerLabel") ?: "Remote Controller",
-                        status = doc.getString("status") ?: "",
+                        status = status,
                         answerSdp = doc.getString("answerSdp") ?: "",
-                        answerType = doc.getString("answerType") ?: ""
+                        answerType = doc.getString("answerType") ?: "",
+                        createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
                     )
                 )
             }
@@ -126,7 +176,7 @@ class FirebaseSignalingManager {
         ).await()
     }
 
-    suspend fun endSession(sessionId: String, reason: String = "Host stopped sharing") {
+    suspend fun endSession(sessionId: String, reason: String = "Host deactivated") {
         db.collection("sessions").document(sessionId).update(
             mapOf(
                 "status" to "ended",
@@ -135,6 +185,33 @@ class FirebaseSignalingManager {
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
+    }
+
+    suspend fun endAllOpenSessionsForHost(
+        hostUid: String,
+        hostId: String,
+        reason: String = "Host deactivated"
+    ) {
+        val snap = db.collection("sessions")
+            .whereEqualTo("hostUid", hostUid)
+            .whereEqualTo("hostId", hostId)
+            .whereIn("status", listOf("pending", "approved", "active"))
+            .limit(20)
+            .get()
+            .await()
+
+        for (doc in snap.documents) {
+            runCatching {
+                doc.reference.update(
+                    mapOf(
+                        "status" to "ended",
+                        "endedBy" to "host",
+                        "endReason" to reason.take(128),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        }
     }
 
     suspend fun addHostIceCandidate(
@@ -168,6 +245,8 @@ class FirebaseSignalingManager {
     fun stopAll() {
         sessionsListener?.remove()
         sessionsListener = null
+        singleSessionListener?.remove()
+        singleSessionListener = null
         stopIceListener()
     }
 }

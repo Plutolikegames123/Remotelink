@@ -59,21 +59,6 @@ class WebRtcHostManager(
             PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer()
         )
 
-        val prefs = context.getSharedPreferences("remotelink_host_prefs", Context.MODE_PRIVATE)
-        val customTurnUrl = prefs.getString("turn_url", "")?.trim() ?: ""
-        val customTurnUser = prefs.getString("turn_user", "")?.trim() ?: ""
-        val customTurnPass = prefs.getString("turn_pass", "")?.trim() ?: ""
-        if (customTurnUrl.isNotEmpty()) {
-            val urls = customTurnUrl.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-            if (urls.isNotEmpty()) {
-                val builder = PeerConnection.IceServer.builder(urls)
-                if (customTurnUser.isNotEmpty()) builder.setUsername(customTurnUser)
-                if (customTurnPass.isNotEmpty()) builder.setPassword(customTurnPass)
-                servers.add(builder.createIceServer())
-                return@withContext servers
-            }
-        }
-
         runCatching {
             val conn = (URL(BuildConfig.ICE_CONFIG_ENDPOINT).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 3500

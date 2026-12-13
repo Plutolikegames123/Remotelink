@@ -65,6 +65,7 @@ export function useRemoteSession() {
   const processedCandidateIdsRef = useRef<Set<string>>(new Set());
   const pendingIceCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const activeSessionIdRef = useRef<string | null>(null);
+  const activeSessionStatusRef = useRef<ControlSession['status'] | null>(null);
   const lastBytesRef = useRef<{ bytes: number; ts: number } | null>(null);
 
   const cleanupPeerAndListeners = useCallback(() => {
@@ -108,8 +109,9 @@ export function useRemoteSession() {
   const disconnect = useCallback(
     async (reason = 'Controller disconnected') => {
       const sessionId = activeSessionIdRef.current;
-      const currentStatus = activeSession?.status;
+      const currentStatus = activeSessionStatusRef.current;
       activeSessionIdRef.current = null;
+      activeSessionStatusRef.current = null;
 
       cleanupPeerAndListeners();
       setActiveSession(null);
@@ -120,8 +122,7 @@ export function useRemoteSession() {
       if (
         sessionId &&
         user &&
-        currentStatus &&
-        !['rejected', 'ended', 'expired'].includes(currentStatus)
+        (!currentStatus || !['rejected', 'ended', 'expired'].includes(currentStatus))
       ) {
         const sessionPath = `sessions/${sessionId}`;
         try {
@@ -136,7 +137,7 @@ export function useRemoteSession() {
         }
       }
     },
-    [activeSession?.status, cleanupPeerAndListeners, user]
+    [cleanupPeerAndListeners, user]
   );
 
   useEffect(() => {
@@ -218,7 +219,7 @@ export function useRemoteSession() {
           setPhase('error');
           setStatusMessage('Connection lost');
           setErrorMessage(
-            'Could not punch through mobile carrier NAT. Open "Mobile Data / TURN Relay" below and add a free TURN server URL.'
+            'Connection dropped or blocked by network. Make sure both phones have internet and tap Connect again.'
           );
         } else if (state === 'closed') {
           setDataChannelReady(false);
@@ -418,9 +419,10 @@ export function useRemoteSession() {
       setActiveHost(hostData);
       const sessionId = generateSessionId();
       activeSessionIdRef.current = sessionId;
+      activeSessionStatusRef.current = 'pending';
 
       setPhase('waiting_approval');
-      setStatusMessage(`Waiting for ${hostData.deviceName} to tap Approve...`);
+      setStatusMessage(`Waiting for ${hostData.deviceName} to approve...`);
 
       const controllerLabel = `Controller (${navigator.platform || 'Browser'})`.slice(0, 80);
 
@@ -445,6 +447,7 @@ export function useRemoteSession() {
         });
       } catch (err) {
         activeSessionIdRef.current = null;
+        activeSessionStatusRef.current = null;
         handleFirestoreError(err, OperationType.CREATE, sessionPath);
         return;
       }
@@ -453,6 +456,8 @@ export function useRemoteSession() {
         doc(db, 'sessions', sessionId),
         (snapshot) => {
           if (!snapshot.exists()) {
+            activeSessionIdRef.current = null;
+            activeSessionStatusRef.current = null;
             cleanupPeerAndListeners();
             setPhase('error');
             setStatusMessage('Session removed');
@@ -461,10 +466,12 @@ export function useRemoteSession() {
           }
 
           const sessionData = snapshot.data() as ControlSession;
+          activeSessionStatusRef.current = sessionData.status;
           setActiveSession(sessionData);
 
           if (sessionData.status === 'rejected') {
             activeSessionIdRef.current = null;
+            activeSessionStatusRef.current = null;
             cleanupPeerAndListeners();
             setPhase('error');
             setStatusMessage('Request declined');
@@ -476,6 +483,7 @@ export function useRemoteSession() {
 
           if (sessionData.status === 'ended' || sessionData.status === 'expired') {
             activeSessionIdRef.current = null;
+            activeSessionStatusRef.current = null;
             cleanupPeerAndListeners();
             setPhase('disconnected');
             setStatusMessage(

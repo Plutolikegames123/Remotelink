@@ -19,6 +19,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.webrtc.PeerConnection
 
 class ScreenCaptureService : Service() {
 
@@ -49,6 +51,9 @@ class ScreenCaptureService : Service() {
     private var currentHostId: String? = null
     private var lastAppliedAnswer: String = ""
 
+    @Volatile
+    private var isStopping = false
+
     override fun onCreate() {
         super.onCreate()
         hostIdManager = HostIdManager(applicationContext)
@@ -58,7 +63,7 @@ class ScreenCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopSharingAndCleanup("Host stopped sharing")
+                stopSharingAndCleanup("Host deactivated")
                 return START_NOT_STICKY
             }
             ACTION_START -> {
@@ -76,6 +81,11 @@ class ScreenCaptureService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+
+                isStopping = false
+                signalingManager.stopAll()
+                webRtcManager?.stop()
+                webRtcManager = null
 
                 startForegroundNotification(controllerLabel)
                 beginStreamingSession(sessionId, hostId, controllerLabel, resultData)
@@ -100,13 +110,13 @@ class ScreenCaptureService : Service() {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("RemoteLink Screen Sharing Active")
+            .setContentTitle("RemoteLink Active")
             .setContentText("$controllerLabel is viewing & controlling this phone")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openAppIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Sharing", stopIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Deactivate", stopIntent)
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -141,6 +151,7 @@ class ScreenCaptureService : Service() {
         val rtc = WebRtcHostManager(
             context = applicationContext,
             onOfferCreated = { sdp, resolution ->
+                if (isStopping) return@WebRtcHostManager
                 serviceScope.launch {
                     runCatching {
                         signalingManager.publishOffer(sessionId, sdp, resolution)
@@ -148,6 +159,7 @@ class ScreenCaptureService : Service() {
                 }
             },
             onLocalIceCandidate = { cand ->
+                if (isStopping) return@WebRtcHostManager
                 serviceScope.launch {
                     runCatching {
                         signalingManager.addHostIceCandidate(
@@ -161,21 +173,26 @@ class ScreenCaptureService : Service() {
                 }
             },
             onIceStateChanged = { state ->
-                if (state == org.webrtc.PeerConnection.IceConnectionState.CLOSED) {
-                    stopSharingAndCleanup("WebRTC peer closed")
+                if (state == PeerConnection.IceConnectionState.CLOSED ||
+                    state == PeerConnection.IceConnectionState.FAILED
+                ) {
+                    serviceScope.launch {
+                        stopSharingAndCleanup("WebRTC connection closed")
+                    }
                 }
             },
             onProjectionRevoked = {
-                stopSharingAndCleanup("System screen capture permission revoked")
+                serviceScope.launch {
+                    stopSharingAndCleanup("Screen sharing stopped")
+                }
             }
         )
         webRtcManager = rtc
 
         serviceScope.launch {
             runCatching {
-                hostIdManager?.updateHeartbeat(
+                hostIdManager?.updateSharingStatus(
                     hostId = hostId,
-                    online = true,
                     sharingActive = true,
                     accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
                 )
@@ -186,18 +203,22 @@ class ScreenCaptureService : Service() {
         }
 
         signalingManager.listenForControllerIce(sessionId) { cand ->
-            webRtcManager?.addRemoteIceCandidate(cand)
+            if (!isStopping) {
+                webRtcManager?.addRemoteIceCandidate(cand)
+            }
         }
 
-        signalingManager.listenForHostSessions(
-            hostUid = uid,
-            hostId = hostId,
+        signalingManager.listenToSingleSession(
+            sessionId = sessionId,
             onSessionChanged = { session ->
-                if (session == null || session.sessionId != sessionId) {
-                    stopSharingAndCleanup("Session ended by controller")
-                    return@listenForHostSessions
+                if (session == null) {
+                    stopSharingAndCleanup("Session ended")
+                    return@listenToSingleSession
                 }
-                if (session.answerType == "answer" && session.answerSdp.isNotEmpty() && session.answerSdp != lastAppliedAnswer) {
+                if (session.answerType == "answer" &&
+                    session.answerSdp.isNotEmpty() &&
+                    session.answerSdp != lastAppliedAnswer
+                ) {
                     lastAppliedAnswer = session.answerSdp
                     webRtcManager?.applyRemoteAnswer(session.answerSdp)
                 }
@@ -209,6 +230,9 @@ class ScreenCaptureService : Service() {
     }
 
     private fun stopSharingAndCleanup(reason: String) {
+        if (isStopping) return
+        isStopping = true
+
         RemoteControlAccessibilityService.isRemoteSessionAuthorized = false
         _isSharing.value = false
         _activeController.value = null
@@ -222,21 +246,25 @@ class ScreenCaptureService : Service() {
         webRtcManager = null
 
         serviceScope.launch {
-            if (!sessionId.isNullOrEmpty()) {
-                runCatching { signalingManager.endSession(sessionId, reason) }
-            }
-            if (!hostId.isNullOrEmpty()) {
-                runCatching {
-                    hostIdManager?.updateHeartbeat(
-                        hostId = hostId,
-                        online = true,
-                        sharingActive = false,
-                        accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
-                    )
+            try {
+                withTimeoutOrNull(2500L) {
+                    if (!sessionId.isNullOrEmpty()) {
+                        runCatching { signalingManager.endSession(sessionId, reason) }
+                    }
+                    if (!hostId.isNullOrEmpty()) {
+                        runCatching {
+                            hostIdManager?.updateSharingStatus(
+                                hostId = hostId,
+                                sharingActive = false,
+                                accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
+                            )
+                        }
+                    }
                 }
+            } finally {
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                stopSelf()
             }
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
         }
     }
 
@@ -255,11 +283,13 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        isStopping = true
         RemoteControlAccessibilityService.isRemoteSessionAuthorized = false
         _isSharing.value = false
         _activeController.value = null
         signalingManager.stopAll()
         webRtcManager?.stop()
+        webRtcManager = null
         serviceScope.cancel()
         super.onDestroy()
     }
