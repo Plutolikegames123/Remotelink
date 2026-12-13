@@ -29,7 +29,7 @@ function formatHostIdDisplay(id: string): string {
 }
 
 export function ControllerPanel() {
-  const { user, authReady, authError, signInWithGoogle } = useAuth();
+  const { user, authReady, authError, unauthorizedDomain, signInWithGoogle } = useAuth();
   const {
     phase,
     statusMessage,
@@ -109,9 +109,28 @@ export function ControllerPanel() {
             Sign in with your verified Google account to look up a Host ID, send an authorized connection request, and control a remote Android device.
           </p>
           {authError && (
-            <p className="mt-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">
-              {authError}
-            </p>
+            <div className="mt-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2 space-y-2">
+              <p>{authError}</p>
+              {unauthorizedDomain && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <a
+                    href="https://console.firebase.google.com/project/northern-buttress-tf38q/authentication/settings"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold underline text-red-900"
+                  >
+                    Open Firebase Authorized Domains
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void navigator.clipboard?.writeText(unauthorizedDomain)}
+                    className="px-2 py-0.5 bg-white border border-red-300 rounded text-red-900 font-mono cursor-pointer"
+                  >
+                    Copy {unauthorizedDomain}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
           <button
             type="button"

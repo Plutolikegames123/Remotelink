@@ -18,6 +18,7 @@ interface AuthContextValue {
   user: User | null;
   authReady: boolean;
   authError: string | null;
+  unauthorizedDomain: string | null;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -28,6 +29,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
@@ -61,13 +63,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithGoogle = async () => {
     setAuthError(null);
+    setUnauthorizedDomain(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const raw = err instanceof Error ? err.message : 'Unable to sign in with Google.';
       if (raw.includes('auth/unauthorized-domain')) {
+        setUnauthorizedDomain(window.location.hostname);
         setAuthError(
-          `Domain "${window.location.hostname}" is not authorized yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`
+          `Domain "${window.location.hostname}" must be added to Firebase Authorized domains before Google Sign-In works on this URL.`
         );
       } else {
         setAuthError(raw);
@@ -77,6 +81,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     setAuthError(null);
+    setUnauthorizedDomain(null);
     try {
       await firebaseSignOut(auth);
     } catch (err) {
@@ -90,6 +95,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         authReady,
         authError,
+        unauthorizedDomain,
         signInWithGoogle,
         signOut,
       }}

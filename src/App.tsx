@@ -16,19 +16,19 @@ function RemoteLinkShell() {
 
   return (
     <div className="min-h-screen h-screen flex flex-col bg-slate-50 text-slate-900">
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-8 shrink-0">
+      <header className="bg-white border-b border-slate-200 px-3 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-8 shrink-0">
         <a
           href="#controller"
           onClick={(e) => {
             e.preventDefault();
             setActiveTab('controller');
           }}
-          className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+          className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
         >
           RemoteLink
         </a>
 
-        <nav className="flex items-center gap-6 text-sm font-medium">
+        <nav className="flex items-center gap-3 sm:gap-6 text-xs sm:text-sm font-medium min-w-0">
           <button
             type="button"
             onClick={() => setActiveTab('controller')}
@@ -49,7 +49,7 @@ function RemoteLinkShell() {
                 : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
-            Android Host Setup
+            Host Setup
           </button>
         </nav>
 
