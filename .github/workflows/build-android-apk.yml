@@ -1,13 +1,6 @@
 name: Build Android Host APK
 
 on:
-  push:
-    branches:
-      - main
-      - master
-    paths:
-      - 'android/**'
-      - '.github/workflows/build-android-apk.yml'
   workflow_dispatch:
 
 jobs:

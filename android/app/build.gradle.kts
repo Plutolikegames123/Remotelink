@@ -11,8 +11,8 @@ android {
         applicationId = "com.remotelink.host"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"northern-buttress-tf38q\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyDmqqvQZ9DPfuXxiQBh9VSTUnc3_BQBsro\"")

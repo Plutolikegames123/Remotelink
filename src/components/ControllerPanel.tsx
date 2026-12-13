@@ -16,6 +16,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useRemoteSession } from '../hooks/useRemoteSession';
 import { useWebHostSession } from '../hooks/useWebHostSession';
 import { getSavedTurnConfig, saveTurnConfig } from '../lib/iceServers';
+import { getDirectApkUrl } from '../lib/apkDownload';
 import { RemoteScreenViewport } from './RemoteScreenViewport';
 
 type RoleTab = 'controller' | 'host';
@@ -394,16 +395,15 @@ export function ControllerPanel() {
                   Full Android Screen & Touch Control Requires the Host App
                 </p>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Mobile browsers block websites from capturing other apps or tapping outside the browser. Download the Android Host APK built by GitHub Actions to share your entire Android phone with ID <span className="font-mono font-semibold">{hostId}</span>.
+                  Mobile browsers block websites from capturing other apps or tapping outside the browser. Tap below to download and install the Android Host APK directly on this phone so it can share its full screen with ID <span className="font-mono font-semibold">{hostId}</span>.
                 </p>
                 <a
-                  href="https://github.com/Plutolikegames123/Remotelink/actions/workflows/build-android-apk.yml"
-                  target="_blank"
-                  rel="noreferrer"
+                  href={getDirectApkUrl()}
+                  download="RemoteLink-Host.apk"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Get Android Host APK</span>
+                  <span>Download Android Host APK</span>
                 </a>
               </div>
             )}

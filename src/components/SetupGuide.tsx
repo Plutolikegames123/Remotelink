@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, Download } from 'lucide-react';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { getDirectApkUrl } from '../lib/apkDownload';
 
 interface IceServerStatus {
   hasTurnConfigured: boolean;
@@ -38,31 +39,30 @@ export function SetupGuide() {
         </p>
       </div>
 
-      {/* Download APK Built Automatically by GitHub Actions */}
+      {/* Direct 1-Tap APK Download */}
       <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
         <h2 className="text-base font-semibold text-slate-900">
-          01. Download Android Host APK (No PC Needed)
+          01. Download Android Host APK (1-Tap Install)
         </h2>
         <p className="text-sm text-slate-600 leading-relaxed">
-          GitHub Actions automatically compiles the Android Host APK directly from <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">android/</code> with Firebase pre-configured—no Android Studio or <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">google-services.json</code> required.
+          Tap the button below on the Android phone you want to control—the APK downloads immediately without opening GitHub.
         </p>
-        <ol className="list-decimal list-inside space-y-1.5 text-sm text-slate-700 leading-relaxed">
-          <li>Open your GitHub repository <strong>Actions → Build Android Host APK</strong>.</li>
-          <li>Open the latest completed workflow run and download the <strong>RemoteLink-Host-APK</strong> zip artifact.</li>
-          <li>Extract and install <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">app-debug.apk</code> on the Android phone you want to control (Android 10+).</li>
-          <li>Open <strong>RemoteLink Host</strong>, enable <strong>RemoteLink Touch Control</strong> in Android Accessibility Settings, and tap <strong>Go Online</strong> (defaults to ID <span className="font-mono font-semibold">123</span> for testing).</li>
-        </ol>
         <div className="pt-1">
           <a
-            href="https://github.com/Plutolikegames123/Remotelink/actions/workflows/build-android-apk.yml"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors"
+            href={getDirectApkUrl()}
+            download="RemoteLink-Host.apk"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors"
           >
             <Download className="w-4 h-4" />
-            <span>Open GitHub Actions APK Downloads</span>
+            <span>Download RemoteLink-Host.apk</span>
           </a>
         </div>
+        <ol className="list-decimal list-inside space-y-1.5 text-sm text-slate-700 leading-relaxed pt-1">
+          <li>Install the downloaded <strong>RemoteLink-Host.apk</strong> and open <strong>RemoteLink Host</strong>.</li>
+          <li>On Android 13+ phones, if Accessibility says <em>&quot;Restricted setting&quot;</em>, tap <strong>1. Unlock Restricted Settings (App Info)</strong> in the app, then tap <strong>⋮</strong> (top-right) → <strong>Allow restricted settings</strong>.</li>
+          <li>Tap <strong>2. Open Accessibility Settings</strong> → <strong>Installed apps</strong> (or <strong>Downloaded apps</strong>) → <strong>RemoteLink Touch Control</strong> → turn <strong>On</strong>.</li>
+          <li>Tap <strong>Go Online &amp; Accept Connections</strong> (default ID <span className="font-mono font-semibold">123</span>) and approve the screen share prompt when the controller connects.</li>
+        </ol>
       </section>
 
       {/* Live Firebase & WebRTC Environment */}

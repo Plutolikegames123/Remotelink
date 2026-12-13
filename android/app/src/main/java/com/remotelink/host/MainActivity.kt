@@ -4,10 +4,12 @@ import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -167,8 +169,26 @@ class MainActivity : AppCompatActivity() {
             startService(stopIntent)
         }
 
+        binding.btnAllowRestricted.setOnClickListener {
+            val appInfoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+            }
+            startActivity(appInfoIntent)
+        }
+
         binding.btnEnableAccessibility.setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            val componentName = ComponentName(
+                packageName,
+                RemoteControlAccessibilityService::class.java.name
+            ).flattenToString()
+            val bundle = Bundle().apply {
+                putString(":settings:fragment_args_key", componentName)
+            }
+            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                putExtra(":settings:fragment_args_key", componentName)
+                putExtra(":settings:show_fragment_args", bundle)
+            }
+            startActivity(intent)
         }
 
         binding.btnGrantNotifications.setOnClickListener {
@@ -204,13 +224,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isAccessibilityEnabled(): Boolean {
+        if (RemoteControlAccessibilityService.isEnabled.value) return true
+        val expected = ComponentName(this, RemoteControlAccessibilityService::class.java).flattenToString()
+        val enabledServices = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return enabledServices.split(':').any { it.equals(expected, ignoreCase = true) }
+    }
+
     private fun updatePermissionViews() {
-        val accEnabled = RemoteControlAccessibilityService.isEnabled.value
+        val accEnabled = isAccessibilityEnabled()
         binding.txtAccessibilityState.text = if (accEnabled) {
-            "Accessibility Control: Enabled"
+            "Accessibility Control: Enabled (Remote taps & swipes ready)"
         } else {
             "Accessibility Control: Disabled (Required for remote taps & swipes)"
         }
+        binding.layoutAccessibilitySteps.visibility = if (accEnabled) View.GONE else View.VISIBLE
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
