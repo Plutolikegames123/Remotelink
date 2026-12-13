@@ -19,6 +19,7 @@ import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpParameters
+import org.webrtc.RtpReceiver
 import org.webrtc.RtpSender
 import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.SdpObserver
@@ -183,6 +184,7 @@ class WebRtcHostManager(
             override fun onRemoveStream(stream: MediaStream) {}
             override fun onDataChannel(dc: DataChannel) {}
             override fun onRenegotiationNeeded() {}
+            override fun onAddTrack(receiver: RtpReceiver?, mediaStreams: Array<out MediaStream>?) {}
         }) ?: throw IllegalStateException("Failed to create PeerConnection")
 
         peerConnection = pc

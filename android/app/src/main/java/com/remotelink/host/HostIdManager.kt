@@ -84,7 +84,7 @@ class HostIdManager(private val context: Context) {
 
         val docOwner = snap.getString("ownerUid") ?: ""
         val docOnline = snap.getBoolean("online") ?: false
-        val lastHb = snap.getTimestamp("lastHeartbeat") ?: Timestamp(0, 0)
+        val lastHb = snap.getTimestamp("lastHeartbeat") ?: Timestamp(0L, 0)
         val isStale = (Timestamp.now().seconds - lastHb.seconds) > 120
 
         if (docOwner != ownerUid && docOnline && !isStale) {
