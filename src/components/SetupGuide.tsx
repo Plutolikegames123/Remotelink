@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 interface PublicFirebaseConfig {
   projectId: string;
@@ -15,20 +16,33 @@ interface IceServerStatus {
 }
 
 export function SetupGuide() {
-  const [fbConfig, setFbConfig] = useState<PublicFirebaseConfig | null>(null);
+  const fbConfig: PublicFirebaseConfig = {
+    projectId: firebaseConfig.projectId,
+    firestoreDatabaseId: firebaseConfig.firestoreDatabaseId,
+    authDomain: firebaseConfig.authDomain,
+    storageBucket: firebaseConfig.storageBucket,
+    messagingSenderId: firebaseConfig.messagingSenderId,
+  };
   const [iceStatus, setIceStatus] = useState<IceServerStatus | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
-    void fetch('/api/firebase-public-config')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setFbConfig(d))
-      .catch(() => setFbConfig(null));
-
     void fetch('/api/ice-servers')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setIceStatus(d))
-      .catch(() => setIceStatus(null));
+      .then((d) =>
+        setIceStatus(
+          d ?? {
+            hasTurnConfigured: false,
+            iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }],
+          }
+        )
+      )
+      .catch(() =>
+        setIceStatus({
+          hasTurnConfigured: false,
+          iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }],
+        })
+      );
   }, []);
 
   const copyValue = async (key: string, val: string) => {
