@@ -2,7 +2,7 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "Authenticated RemoteLink operator or host owner profile.",
+      "description": "Anonymous RemoteLink session participant profile.",
       "type": "object",
       "properties": {
         "uid": {
@@ -29,14 +29,14 @@
     },
     "HostDevice": {
       "title": "HostDevice",
-      "description": "Registered Android Host device indexed by its unique 9-digit Host ID.",
+      "description": "Registered Host device indexed by its 3-digit Host ID.",
       "type": "object",
       "properties": {
         "hostId": {
           "type": "string",
-          "minLength": 9,
-          "maxLength": 9,
-          "pattern": "^[0-9]{9}$"
+          "minLength": 3,
+          "maxLength": 3,
+          "pattern": "^[0-9]{3}$"
         },
         "ownerUid": {
           "type": "string",
@@ -116,9 +116,9 @@
         },
         "hostId": {
           "type": "string",
-          "minLength": 9,
-          "maxLength": 9,
-          "pattern": "^[0-9]{9}$"
+          "minLength": 3,
+          "maxLength": 3,
+          "pattern": "^[0-9]{3}$"
         },
         "hostUid": {
           "type": "string",
@@ -234,11 +234,11 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/User" },
-      "description": "Private user profile metadata."
+      "description": "Private participant profile metadata."
     },
     "/hosts/{hostId}": {
       "schema": { "$ref": "#/entities/HostDevice" },
-      "description": "Active and registered Android host devices keyed by 9-digit Host ID."
+      "description": "Registered Host devices keyed by 3-digit Host ID."
     },
     "/sessions/{sessionId}": {
       "schema": { "$ref": "#/entities/ControlSession" },

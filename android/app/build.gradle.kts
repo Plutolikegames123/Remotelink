@@ -1,7 +1,6 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-    id("com.google.gms.google-services")
 }
 
 android {
@@ -12,16 +11,19 @@ android {
         applicationId = "com.remotelink.host"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
-        // Matches the provisioned Firebase Firestore database ID
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"northern-buttress-tf38q\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyDmqqvQZ9DPfuXxiQBh9VSTUnc3_BQBsro\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"1:970215792681:web:2898c9bf05d9611c477c38\"")
+        buildConfigField("String", "FIREBASE_STORAGE_BUCKET", "\"northern-buttress-tf38q.firebasestorage.app\"")
+        buildConfigField("String", "FIREBASE_SENDER_ID", "\"970215792681\"")
         buildConfigField(
             "String",
             "FIRESTORE_DATABASE_ID",
             "\"ai-studio-d6f3ca3d-a816-42a4-acd6-0f632ed77283\""
         )
-        // Controller server ICE endpoint for dynamic TURN credentials (replace with your deployed URL)
         buildConfigField(
             "String",
             "ICE_CONFIG_ENDPOINT",
@@ -63,13 +65,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
-    // Firebase Auth & Cloud Firestore
+    // Firebase Auth (Anonymous) & Cloud Firestore
     implementation(platform("com.google.firebase:firebase-bom:33.6.0"))
     implementation("com.google.firebase:firebase-auth-ktx")
     implementation("com.google.firebase:firebase-firestore-ktx")
-
-    // Google Sign-In
-    implementation("com.google.android.gms:play-services-auth:21.2.0")
 
     // WebRTC for Android (MediaProjection ScreenCapturer + RTCDataChannel)
     implementation("io.getstream:stream-webrtc-android:1.2.2")

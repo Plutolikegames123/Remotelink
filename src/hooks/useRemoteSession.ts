@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { getIceServersConfig } from '../lib/iceServers';
 import type {
   ControlSession,
   HostDevice,
@@ -32,7 +33,7 @@ export type ConnectionPhase =
   | 'error';
 
 function normalizeHostId(raw: string): string {
-  return raw.replace(/[^0-9]/g, '');
+  return raw.replace(/[^0-9]/g, '').slice(0, 3);
 }
 
 function generateSessionId(): string {
@@ -166,30 +167,17 @@ export function useRemoteSession() {
       processedOfferRef.current = offerSdp;
 
       setPhase('negotiating');
-      setStatusMessage('Negotiating encrypted WebRTC stream...');
+      setStatusMessage('Connecting video stream...');
 
-      let iceServers: RTCIceServer[] = [
-        { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
-      ];
-      try {
-        const res = await fetch('/api/ice-servers', { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
-            iceServers = data.iceServers;
-          }
-          setHasTurnRelay(Boolean(data.hasTurnConfigured));
-        }
-      } catch {
-        setHasTurnRelay(false);
-      }
+      const iceConfig = await getIceServersConfig();
+      setHasTurnRelay(iceConfig.hasTurnConfigured);
 
       if (pcRef.current) {
         pcRef.current.close();
       }
 
       const pc = new RTCPeerConnection({
-        iceServers,
+        iceServers: iceConfig.iceServers,
         iceCandidatePoolSize: 4,
       });
       pcRef.current = pc;
@@ -208,15 +196,9 @@ export function useRemoteSession() {
 
       const attachDataChannel = (channel: RTCDataChannel) => {
         dcRef.current = channel;
-        channel.onopen = () => {
-          setDataChannelReady(true);
-        };
-        channel.onclose = () => {
-          setDataChannelReady(false);
-        };
-        channel.onerror = () => {
-          setDataChannelReady(false);
-        };
+        channel.onopen = () => setDataChannelReady(true);
+        channel.onclose = () => setDataChannelReady(false);
+        channel.onerror = () => setDataChannelReady(false);
       };
 
       pc.ondatachannel = (event) => {
@@ -231,12 +213,12 @@ export function useRemoteSession() {
           setErrorMessage(null);
         } else if (state === 'disconnected') {
           setPhase('reconnecting');
-          setStatusMessage('Network interrupted — attempting to reconnect...');
+          setStatusMessage('Connection interrupted — reconnecting...');
         } else if (state === 'failed') {
           setPhase('error');
           setStatusMessage('Connection lost');
           setErrorMessage(
-            'WebRTC peer connection failed. If devices are on separate cellular or restricted networks, configure a TURN relay server.'
+            'Could not punch through mobile carrier NAT. Open "Mobile Data / TURN Relay" below and add a free TURN server URL.'
           );
         } else if (state === 'closed') {
           setDataChannelReady(false);
@@ -377,22 +359,24 @@ export function useRemoteSession() {
   const connectToHost = useCallback(
     async (rawHostId: string) => {
       if (!authReady || !user) {
-        setErrorMessage('Sign in with Google before connecting to a host device.');
+        setPhase('error');
+        setStatusMessage('Session initializing');
+        setErrorMessage('Please wait a moment for connection setup to finish and try again.');
         return;
       }
 
       const cleanHostId = normalizeHostId(rawHostId);
-      if (!/^[0-9]{9}$/.test(cleanHostId)) {
+      if (!/^[0-9]{3}$/.test(cleanHostId)) {
         setPhase('error');
-        setStatusMessage('Invalid Host ID');
-        setErrorMessage('Enter a valid 9-digit Host ID (e.g. 482-910-374).');
+        setStatusMessage('Invalid ID');
+        setErrorMessage('Enter a 3-digit Host ID (for example: 123).');
         return;
       }
 
       cleanupPeerAndListeners();
       setErrorMessage(null);
       setPhase('checking_host');
-      setStatusMessage('Checking Host ID availability...');
+      setStatusMessage(`Finding device ${cleanHostId}...`);
 
       const hostPath = `hosts/${cleanHostId}`;
       let hostData: HostDevice;
@@ -400,9 +384,9 @@ export function useRemoteSession() {
         const hostSnap = await getDoc(doc(db, 'hosts', cleanHostId));
         if (!hostSnap.exists()) {
           setPhase('error');
-          setStatusMessage('Host not found');
+          setStatusMessage('ID not found');
           setErrorMessage(
-            `No registered Android host matches ID ${cleanHostId.replace(/(\d{3})(?=\d)/g, '$1-')}.`
+            `No online device is registered with ID ${cleanHostId}. Open "Share This Device" on the target phone first.`
           );
           return;
         }
@@ -414,10 +398,8 @@ export function useRemoteSession() {
 
       if (!hostData.online) {
         setPhase('error');
-        setStatusMessage('Host offline');
-        setErrorMessage(
-          `${hostData.deviceName} is currently offline. Open RemoteLink on the Android device and enable Host availability.`
-        );
+        setStatusMessage('Device offline');
+        setErrorMessage(`${hostData.deviceName} (${cleanHostId}) is currently offline.`);
         return;
       }
 
@@ -425,9 +407,9 @@ export function useRemoteSession() {
         const ageMs = Date.now() - hostData.lastHeartbeat.toMillis();
         if (ageMs > 180_000) {
           setPhase('error');
-          setStatusMessage('Host unreachable');
+          setStatusMessage('Device unreachable');
           setErrorMessage(
-            `${hostData.deviceName} has not sent a heartbeat recently and appears offline.`
+            `${hostData.deviceName} (${cleanHostId}) has gone offline. Re-open Share mode on the host device.`
           );
           return;
         }
@@ -438,11 +420,9 @@ export function useRemoteSession() {
       activeSessionIdRef.current = sessionId;
 
       setPhase('waiting_approval');
-      setStatusMessage(`Waiting for approval on ${hostData.deviceName}...`);
+      setStatusMessage(`Waiting for ${hostData.deviceName} to tap Approve...`);
 
-      const controllerLabel = (
-        user.displayName || `Web Browser (${navigator.platform || 'Client'})`
-      ).slice(0, 80);
+      const controllerLabel = `Controller (${navigator.platform || 'Browser'})`.slice(0, 80);
 
       const sessionPath = `sessions/${sessionId}`;
       try {
@@ -487,7 +467,7 @@ export function useRemoteSession() {
             activeSessionIdRef.current = null;
             cleanupPeerAndListeners();
             setPhase('error');
-            setStatusMessage('Connection rejected');
+            setStatusMessage('Request declined');
             setErrorMessage(
               sessionData.endReason || `${hostData.deviceName} declined the connection request.`
             );
@@ -510,7 +490,7 @@ export function useRemoteSession() {
 
           if (sessionData.status === 'approved' && !sessionData.offerSdp) {
             setPhase('negotiating');
-            setStatusMessage('Approved — awaiting screen stream from Android host...');
+            setStatusMessage('Approved — starting stream...');
           }
 
           if (
@@ -521,7 +501,7 @@ export function useRemoteSession() {
             void setupWebRtcForOffer(sessionId, sessionData.offerSdp).catch((err) => {
               console.error('WebRTC offer setup failed:', err);
               setPhase('error');
-              setStatusMessage('WebRTC negotiation failed');
+              setStatusMessage('Stream failed');
               setErrorMessage(
                 err instanceof Error ? err.message : 'Unable to initialize WebRTC session.'
               );

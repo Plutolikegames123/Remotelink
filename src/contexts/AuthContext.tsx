@@ -1,26 +1,18 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   onAuthStateChanged,
-  signInWithPopup,
-  signOut as firebaseSignOut,
+  signInAnonymously,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import {
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-} from '../lib/firebase';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { auth, db } from '../lib/firebase';
 
 interface AuthContextValue {
   user: User | null;
   authReady: boolean;
   authError: string | null;
-  unauthorizedDomain: string | null;
-  signInWithGoogle: () => Promise<void>;
-  signOut: () => Promise<void>;
+  needsAnonymousEnable: boolean;
+  retrySignIn: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -29,65 +21,60 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
+  const [needsAnonymousEnable, setNeedsAnonymousEnable] = useState(false);
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      if (nextUser && nextUser.emailVerified) {
-        const userRef = doc(db, 'users', nextUser.uid);
-        const displayName = (nextUser.displayName || 'RemoteLink Operator').slice(0, 80);
-        try {
-          const snap = await getDoc(userRef);
-          if (!snap.exists()) {
-            await setDoc(userRef, {
-              uid: nextUser.uid,
-              displayName,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          } else if (snap.data().displayName !== displayName) {
-            await updateDoc(userRef, {
-              displayName,
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (err) {
-          console.error('Failed to sync user profile:', err);
-        }
-      }
-      setAuthReady(true);
-    });
-    return unsubscribe;
-  }, []);
-
-  const signInWithGoogle = async () => {
+  const ensureAnonymousSession = useCallback(async () => {
     setAuthError(null);
-    setUnauthorizedDomain(null);
+    setNeedsAnonymousEnable(false);
+    if (auth.currentUser) {
+      setUser(auth.currentUser);
+      setAuthReady(true);
+      return;
+    }
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInAnonymously(auth);
     } catch (err) {
-      const raw = err instanceof Error ? err.message : 'Unable to sign in with Google.';
-      if (raw.includes('auth/unauthorized-domain')) {
-        setUnauthorizedDomain(window.location.hostname);
+      const raw = err instanceof Error ? err.message : 'Unable to initialize device session.';
+      if (
+        raw.includes('auth/operation-not-allowed') ||
+        raw.includes('auth/admin-restricted-operation')
+      ) {
+        setNeedsAnonymousEnable(true);
         setAuthError(
-          `Domain "${window.location.hostname}" must be added to Firebase Authorized domains before Google Sign-In works on this URL.`
+          'Anonymous sign-in is disabled in Firebase Console. Enable the Anonymous toggle once so devices can connect without Google login.'
         );
       } else {
         setAuthError(raw);
       }
+      setAuthReady(true);
     }
-  };
+  }, []);
 
-  const signOut = async () => {
-    setAuthError(null);
-    setUnauthorizedDomain(null);
-    try {
-      await firebaseSignOut(auth);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'auth/signOut');
-    }
-  };
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      if (!nextUser) {
+        await ensureAnonymousSession();
+        return;
+      }
+      setUser(nextUser);
+      const userRef = doc(db, 'users', nextUser.uid);
+      try {
+        const snap = await getDoc(userRef);
+        if (!snap.exists()) {
+          await setDoc(userRef, {
+            uid: nextUser.uid,
+            displayName: 'RemoteLink Device',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        console.warn('Participant metadata sync skipped:', err);
+      }
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, [ensureAnonymousSession]);
 
   return (
     <AuthContext.Provider
@@ -95,9 +82,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         authReady,
         authError,
-        unauthorizedDomain,
-        signInWithGoogle,
-        signOut,
+        needsAnonymousEnable,
+        retrySignIn: ensureAnonymousSession,
       }}
     >
       {children}

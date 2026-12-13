@@ -5,6 +5,7 @@ import android.os.Build
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import com.google.firebase.FirebaseApp
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
@@ -18,17 +19,13 @@ class HostIdManager(private val context: Context) {
     }
     private val random = SecureRandom()
 
-    fun getSavedHostId(): String? = prefs.getString("host_id", null)
+    fun getSavedHostId(): String = prefs.getString("host_id_3", "123") ?: "123"
 
-    fun formatHostId(raw: String): String {
-        if (raw.length != 9) return raw
-        return "${raw.substring(0, 3)}-${raw.substring(3, 6)}-${raw.substring(6, 9)}"
+    fun saveHostId(id: String) {
+        prefs.edit().putString("host_id_3", id).apply()
     }
 
-    private fun generateNineDigitId(): String {
-        val number = 100_000_000 + random.nextInt(900_000_000)
-        return number.toString()
-    }
+    fun generateThreeDigitId(): String = (100 + random.nextInt(900)).toString()
 
     private fun getScreenDimensions(): Pair<Int, Int> {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -42,12 +39,16 @@ class HostIdManager(private val context: Context) {
         }
     }
 
-    suspend fun ensureRegisteredHost(
+    suspend fun registerHostId(
+        desiredId: String,
         ownerUid: String,
         online: Boolean,
         sharingActive: Boolean,
         accessibilityEnabled: Boolean
     ): String {
+        val cleanId = desiredId.filter { it.isDigit() }.take(3)
+        require(cleanId.length == 3) { "Host ID must be exactly 3 digits (e.g. 123)." }
+
         val (screenW, screenH) = getScreenDimensions()
         val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
             .trim()
@@ -56,100 +57,58 @@ class HostIdManager(private val context: Context) {
         val deviceModel = Build.MODEL.take(64).ifEmpty { "Android" }
         val androidVersion = "Android ${Build.VERSION.RELEASE}".take(32)
 
-        val existingId = getSavedHostId()
-        if (existingId != null && existingId.matches(Regex("^[0-9]{9}$"))) {
-            val docRef = db.collection("hosts").document(existingId)
-            val snap = docRef.get().await()
-            if (snap.exists()) {
-                val docOwner = snap.getString("ownerUid")
-                if (docOwner == ownerUid) {
-                    docRef.update(
-                        mapOf(
-                            "deviceName" to deviceName,
-                            "deviceModel" to deviceModel,
-                            "androidVersion" to androidVersion,
-                            "screenWidth" to screenW,
-                            "screenHeight" to screenH,
-                            "online" to online,
-                            "sharingActive" to sharingActive,
-                            "accessibilityEnabled" to accessibilityEnabled,
-                            "lastHeartbeat" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                    return existingId
-                }
-            } else {
-                createHostDocument(
-                    hostId = existingId,
-                    ownerUid = ownerUid,
-                    deviceName = deviceName,
-                    deviceModel = deviceModel,
-                    androidVersion = androidVersion,
-                    screenW = screenW,
-                    screenH = screenH,
-                    online = online,
-                    sharingActive = sharingActive,
-                    accessibilityEnabled = accessibilityEnabled
+        val docRef = db.collection("hosts").document(cleanId)
+        val snap = docRef.get().await()
+
+        if (!snap.exists()) {
+            docRef.set(
+                hashMapOf(
+                    "hostId" to cleanId,
+                    "ownerUid" to ownerUid,
+                    "deviceName" to deviceName,
+                    "deviceModel" to deviceModel,
+                    "androidVersion" to androidVersion,
+                    "screenWidth" to screenW,
+                    "screenHeight" to screenH,
+                    "online" to online,
+                    "sharingActive" to sharingActive,
+                    "accessibilityEnabled" to accessibilityEnabled,
+                    "lastHeartbeat" to FieldValue.serverTimestamp(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-                return existingId
-            }
+            ).await()
+            saveHostId(cleanId)
+            return cleanId
         }
 
-        // Allocate a fresh unique 9-digit Host ID and guard against active collisions
-        repeat(10) {
-            val candidateId = generateNineDigitId()
-            val docRef = db.collection("hosts").document(candidateId)
-            val snap = docRef.get().await()
-            if (!snap.exists()) {
-                createHostDocument(
-                    hostId = candidateId,
-                    ownerUid = ownerUid,
-                    deviceName = deviceName,
-                    deviceModel = deviceModel,
-                    androidVersion = androidVersion,
-                    screenW = screenW,
-                    screenH = screenH,
-                    online = online,
-                    sharingActive = sharingActive,
-                    accessibilityEnabled = accessibilityEnabled
-                )
-                prefs.edit().putString("host_id", candidateId).apply()
-                return candidateId
-            }
+        val docOwner = snap.getString("ownerUid") ?: ""
+        val docOnline = snap.getBoolean("online") ?: false
+        val lastHb = snap.getTimestamp("lastHeartbeat") ?: Timestamp(0, 0)
+        val isStale = (Timestamp.now().seconds - lastHb.seconds) > 120
+
+        if (docOwner != ownerUid && docOnline && !isStale) {
+            throw IllegalStateException("ID $cleanId is currently active on another device. Tap New for another 3-digit ID.")
         }
 
-        throw IllegalStateException("Unable to allocate a unique Host ID after multiple attempts.")
-    }
+        docRef.update(
+            mapOf(
+                "ownerUid" to ownerUid,
+                "deviceName" to deviceName,
+                "deviceModel" to deviceModel,
+                "androidVersion" to androidVersion,
+                "screenWidth" to screenW,
+                "screenHeight" to screenH,
+                "online" to online,
+                "sharingActive" to sharingActive,
+                "accessibilityEnabled" to accessibilityEnabled,
+                "lastHeartbeat" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
 
-    private suspend fun createHostDocument(
-        hostId: String,
-        ownerUid: String,
-        deviceName: String,
-        deviceModel: String,
-        androidVersion: String,
-        screenW: Int,
-        screenH: Int,
-        online: Boolean,
-        sharingActive: Boolean,
-        accessibilityEnabled: Boolean
-    ) {
-        val payload = hashMapOf(
-            "hostId" to hostId,
-            "ownerUid" to ownerUid,
-            "deviceName" to deviceName,
-            "deviceModel" to deviceModel,
-            "androidVersion" to androidVersion,
-            "screenWidth" to screenW,
-            "screenHeight" to screenH,
-            "online" to online,
-            "sharingActive" to sharingActive,
-            "accessibilityEnabled" to accessibilityEnabled,
-            "lastHeartbeat" to FieldValue.serverTimestamp(),
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        db.collection("hosts").document(hostId).set(payload).await()
+        saveHostId(cleanId)
+        return cleanId
     }
 
     suspend fun updateHeartbeat(

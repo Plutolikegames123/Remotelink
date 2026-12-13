@@ -20,10 +20,6 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -33,7 +29,7 @@ service cloud.firestore {
     }
 
     function isValidHostId(id) {
-      return id is string && id.size() == 9 && id.matches('^[0-9]{9}$');
+      return id is string && id.size() == 3 && id.matches('^[0-9]{3}$');
     }
 
     // --- Entity Validation Blueprints ---
@@ -120,15 +116,15 @@ service cloud.firestore {
 
     // --- Collection: /users/{userId} ---
     match /users/{userId} {
-      allow get: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
-      allow list: if isVerifiedUser() && resource.data.uid == request.auth.uid;
-      allow create: if isVerifiedUser()
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isSignedIn()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUser(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser()
+      allow update: if isSignedIn()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUser(incoming(), userId)
@@ -140,48 +136,65 @@ service cloud.firestore {
 
     // --- Collection: /hosts/{hostId} ---
     match /hosts/{hostId} {
-      // Verified users who enter a specific 9-digit Host ID can check device availability.
-      // Listing is strictly scoped to the owner's UID to prevent Host ID enumeration.
-      allow get: if isVerifiedUser() && isValidHostId(hostId);
-      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      // Any authenticated device (including anonymous Auth) that knows a 3-digit Host ID can look it up.
+      // Listing is restricted to the owner's UID to block enumeration.
+      allow get: if isSignedIn() && isValidHostId(hostId);
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
 
-      allow create: if isVerifiedUser()
+      allow create: if isSignedIn()
         && isValidHostId(hostId)
         && isValidHost(incoming(), hostId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().lastHeartbeat == request.time;
 
-      allow update: if isVerifiedUser()
+      allow update: if isSignedIn()
         && isValidHostId(hostId)
         && isValidHost(incoming(), hostId)
-        && existing().ownerUid == request.auth.uid
-        && incoming().ownerUid == existing().ownerUid
         && incoming().hostId == existing().hostId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().lastHeartbeat == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'deviceName', 'deviceModel', 'androidVersion',
-          'screenWidth', 'screenHeight', 'online', 'sharingActive',
-          'accessibilityEnabled', 'lastHeartbeat', 'updatedAt'
-        ]);
+        && (
+          // Owner updates device status / heartbeat
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'deviceName', 'deviceModel', 'androidVersion',
+              'screenWidth', 'screenHeight', 'online', 'sharingActive',
+              'accessibilityEnabled', 'lastHeartbeat', 'updatedAt'
+            ])
+          )
+          ||
+          // New device may reclaim an offline or stale (>2 min) 3-digit ID
+          (
+            (existing().online == false || request.time > existing().lastHeartbeat + duration.value(2, 'm'))
+            && incoming().ownerUid == request.auth.uid
+            && incoming().sharingActive == false
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerUid', 'deviceName', 'deviceModel', 'androidVersion',
+              'screenWidth', 'screenHeight', 'online', 'sharingActive',
+              'accessibilityEnabled', 'lastHeartbeat', 'updatedAt'
+            ])
+          )
+        );
 
-      allow delete: if isVerifiedUser()
+      allow delete: if isSignedIn()
         && isValidHostId(hostId)
         && existing().ownerUid == request.auth.uid;
     }
 
     // --- Collection: /sessions/{sessionId} ---
     match /sessions/{sessionId} {
-      allow get: if isVerifiedUser()
+      allow get: if isSignedIn()
         && isValidSessionId(sessionId)
         && (existing().hostUid == request.auth.uid || existing().controllerUid == request.auth.uid);
 
-      allow list: if isVerifiedUser()
+      allow list: if isSignedIn()
         && (resource.data.hostUid == request.auth.uid || resource.data.controllerUid == request.auth.uid);
 
-      allow create: if isVerifiedUser()
+      allow create: if isSignedIn()
         && isValidSessionId(sessionId)
         && isValidSession(incoming(), sessionId)
         && incoming().controllerUid == request.auth.uid
@@ -198,7 +211,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/hosts/$(incoming().hostId)).data.ownerUid == incoming().hostUid
         && get(/databases/$(database)/documents/hosts/$(incoming().hostId)).data.online == true;
 
-      allow update: if isVerifiedUser()
+      allow update: if isSignedIn()
         && isValidSessionId(sessionId)
         && isValidSession(incoming(), sessionId)
         && incoming().sessionId == existing().sessionId
@@ -260,7 +273,7 @@ service cloud.firestore {
 
       // --- Subcollection: /sessions/{sessionId}/iceCandidates/{candidateId} ---
       match /iceCandidates/{candidateId} {
-        allow get: if isVerifiedUser()
+        allow get: if isSignedIn()
           && isValidSessionId(sessionId)
           && isValidId(candidateId)
           && exists(/databases/$(database)/documents/sessions/$(sessionId))
@@ -269,7 +282,7 @@ service cloud.firestore {
             || get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid
           );
 
-        allow list: if isVerifiedUser()
+        allow list: if isSignedIn()
           && isValidSessionId(sessionId)
           && exists(/databases/$(database)/documents/sessions/$(sessionId))
           && (
@@ -277,7 +290,7 @@ service cloud.firestore {
             || get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid
           );
 
-        allow create: if isVerifiedUser()
+        allow create: if isSignedIn()
           && isValidSessionId(sessionId)
           && isValidId(candidateId)
           && isValidIceCandidate(incoming())

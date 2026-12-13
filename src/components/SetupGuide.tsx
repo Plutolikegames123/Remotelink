@@ -1,48 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, Download } from 'lucide-react';
 import firebaseConfig from '../../firebase-applet-config.json';
-
-interface PublicFirebaseConfig {
-  projectId: string;
-  firestoreDatabaseId: string;
-  authDomain: string;
-  storageBucket: string;
-  messagingSenderId: string;
-}
 
 interface IceServerStatus {
   hasTurnConfigured: boolean;
-  iceServers: Array<{ urls: string | string[] }>;
 }
 
 export function SetupGuide() {
-  const fbConfig: PublicFirebaseConfig = {
-    projectId: firebaseConfig.projectId,
-    firestoreDatabaseId: firebaseConfig.firestoreDatabaseId,
-    authDomain: firebaseConfig.authDomain,
-    storageBucket: firebaseConfig.storageBucket,
-    messagingSenderId: firebaseConfig.messagingSenderId,
-  };
   const [iceStatus, setIceStatus] = useState<IceServerStatus | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
     void fetch('/api/ice-servers')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) =>
-        setIceStatus(
-          d ?? {
-            hasTurnConfigured: false,
-            iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }],
-          }
-        )
-      )
-      .catch(() =>
-        setIceStatus({
-          hasTurnConfigured: false,
-          iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }],
-        })
-      );
+      .then((d) => setIceStatus(d ?? { hasTurnConfigured: false }))
+      .catch(() => setIceStatus({ hasTurnConfigured: false }));
   }, []);
 
   const copyValue = async (key: string, val: string) => {
@@ -59,130 +31,109 @@ export function SetupGuide() {
     <div className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 space-y-8">
       <div>
         <h1 className="text-2xl font-semibold text-slate-900">
-          Android Host App & Infrastructure Setup
+          Get the Android Host App (APK) & Setup
         </h1>
         <p className="mt-1 text-sm text-slate-600 leading-relaxed">
-          Complete source code for the native Android Kotlin companion app, Firebase Cloud Functions, and TURN relay configuration is included in this repository.
+          To view and remotely tap any app on an Android phone (Home screen, Settings, other apps), install the RemoteLink Host APK on the phone being controlled. Any mobile or desktop browser can control it without installing an app.
         </p>
       </div>
+
+      {/* Download APK Built Automatically by GitHub Actions */}
+      <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+        <h2 className="text-base font-semibold text-slate-900">
+          01. Download Android Host APK (No PC Needed)
+        </h2>
+        <p className="text-sm text-slate-600 leading-relaxed">
+          GitHub Actions automatically compiles the Android Host APK directly from <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">android/</code> with Firebase pre-configured—no Android Studio or <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">google-services.json</code> required.
+        </p>
+        <ol className="list-decimal list-inside space-y-1.5 text-sm text-slate-700 leading-relaxed">
+          <li>Open your GitHub repository <strong>Actions → Build Android Host APK</strong>.</li>
+          <li>Open the latest completed workflow run and download the <strong>RemoteLink-Host-APK</strong> zip artifact.</li>
+          <li>Extract and install <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">app-debug.apk</code> on the Android phone you want to control (Android 10+).</li>
+          <li>Open <strong>RemoteLink Host</strong>, enable <strong>RemoteLink Touch Control</strong> in Android Accessibility Settings, and tap <strong>Go Online</strong> (defaults to ID <span className="font-mono font-semibold">123</span> for testing).</li>
+        </ol>
+        <div className="pt-1">
+          <a
+            href="https://github.com/Plutolikegames123/Remotelink/actions/workflows/build-android-apk.yml"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            <span>Open GitHub Actions APK Downloads</span>
+          </a>
+        </div>
+      </section>
 
       {/* Live Firebase & WebRTC Environment */}
       <section className="bg-white border border-slate-200 rounded-lg p-5">
         <h2 className="text-base font-semibold text-slate-900">
-          01. Connected Backend Configuration
+          02. Connected Firebase & Relay Configuration
         </h2>
         <div className="mt-3 divide-y divide-slate-100 text-sm">
           <div className="py-2.5 flex items-center justify-between gap-4">
             <span className="text-slate-600">Firebase Project ID</span>
             <div className="flex items-center gap-2">
-              <span className="font-mono text-slate-900">
-                {fbConfig?.projectId || 'Loading...'}
-              </span>
-              {fbConfig?.projectId && (
-                <button
-                  type="button"
-                  onClick={() => void copyValue('projectId', fbConfig.projectId)}
-                  className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
-                  aria-label="Copy Project ID"
-                >
-                  {copiedKey === 'projectId' ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              )}
+              <span className="font-mono text-slate-900">{firebaseConfig.projectId}</span>
+              <button
+                type="button"
+                onClick={() => void copyValue('projectId', firebaseConfig.projectId)}
+                className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                aria-label="Copy Project ID"
+              >
+                {copiedKey === 'projectId' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
             </div>
           </div>
 
           <div className="py-2.5 flex items-center justify-between gap-4">
             <span className="text-slate-600">Firestore Database ID</span>
             <div className="flex items-center gap-2">
-              <span className="font-mono text-slate-900">
-                {fbConfig?.firestoreDatabaseId || 'Loading...'}
+              <span className="font-mono text-slate-900 text-xs sm:text-sm">
+                {firebaseConfig.firestoreDatabaseId}
               </span>
-              {fbConfig?.firestoreDatabaseId && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void copyValue('dbId', fbConfig.firestoreDatabaseId)
-                  }
-                  className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
-                  aria-label="Copy Firestore Database ID"
-                >
-                  {copiedKey === 'dbId' ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => void copyValue('dbId', firebaseConfig.firestoreDatabaseId)}
+                className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                aria-label="Copy Firestore Database ID"
+              >
+                {copiedKey === 'dbId' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
             </div>
           </div>
 
           <div className="py-2.5 flex items-center justify-between gap-4">
-            <span className="text-slate-600">WebRTC Relay Status</span>
+            <span className="text-slate-600">WebRTC ICE Status</span>
             <span
               className={`font-medium ${
-                iceStatus?.hasTurnConfigured ? 'text-emerald-700' : 'text-amber-700'
+                iceStatus?.hasTurnConfigured ? 'text-emerald-700' : 'text-slate-700'
               }`}
             >
-              {iceStatus === null
-                ? 'Checking...'
-                : iceStatus.hasTurnConfigured
-                  ? 'STUN + TURN Relay Configured'
-                  : 'STUN Only (Direct P2P; configure TURN_URLS for strict NAT/cellular)'}
+              {iceStatus?.hasTurnConfigured
+                ? 'STUN + Server TURN Active'
+                : 'Public STUN Active (Configure optional TURN on mobile data if needed)'}
             </span>
           </div>
         </div>
       </section>
 
-      {/* Android APK Build Instructions */}
-      <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-        <h2 className="text-base font-semibold text-slate-900">
-          02. Build & Install the Android Host APK
-        </h2>
-        <p className="text-sm text-slate-600 leading-relaxed">
-          The native Android companion application lives under <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">android/</code> and uses MediaProjection, AccessibilityService gesture injection, Google Sign-In, Firestore signaling, and WebRTC.
-        </p>
-        <ol className="list-decimal list-inside space-y-2 text-sm text-slate-700 leading-relaxed">
-          <li>
-            In the Firebase Console for project <span className="font-mono">{fbConfig?.projectId || 'northern-buttress-tf38q'}</span>, register an Android app with package name <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">com.remotelink.host</code> and add your debug/release SHA-1 fingerprint.
-          </li>
-          <li>
-            Download <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">google-services.json</code> and place it in <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">android/app/google-services.json</code>.
-          </li>
-          <li>
-            Set <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">FIRESTORE_DATABASE_ID</code> in <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">android/app/build.gradle.kts</code> (pre-configured to <span className="font-mono">{fbConfig?.firestoreDatabaseId || 'ai-studio-d6f3ca3d-a816-42a4-acd6-0f632ed77283'}</span>) and your Web OAuth Client ID for Google Sign-In.
-          </li>
-          <li>
-            Open <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">android/</code> in Android Studio (or run <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">./gradlew assembleRelease</code>) to build the APK and install it on the target Android phone (Android 10+ / API 29+).
-          </li>
-          <li>
-            On the Android phone: sign in with Google, enable RemoteLink in Android Accessibility Settings when prompted, approve the MediaProjection system screen-capture prompt when a controller connects, and share the generated 9-digit Host ID.
-          </li>
-        </ol>
-      </section>
-
       {/* TURN & Infrastructure Cost Transparency */}
-      <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+      <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-2.5">
         <h2 className="text-base font-semibold text-slate-900">
-          03. TURN Relay, Cloud Functions & Infrastructure Costs
+          03. Cross-Network Mobile Data & Session Behavior
         </h2>
         <p className="text-sm text-slate-700 leading-relaxed">
-          RemoteLink imposes zero artificial session duration limits (no 5-minute or 30-minute timers). Sessions remain active while both devices stay connected and authorized.
+          Sessions have zero artificial duration timers and remain active until the host or controller disconnects. Direct STUN connections stream peer-to-peer across different networks at zero relay cost; if two mobile carriers use strict symmetric NAT, configure a TURN relay (which bills bandwidth proportional to video bitrate, typically ~0.45–1.1 GB/hour).
         </p>
-        <ul className="list-disc list-inside space-y-1.5 text-sm text-slate-600 leading-relaxed">
-          <li>
-            <strong>Direct P2P (STUN)</strong>: When both devices can traverse NAT directly (same Wi-Fi or cone NAT), video frames stream peer-to-peer with zero media server bandwidth cost.
-          </li>
-          <li>
-            <strong>TURN Relay (Symmetric NAT / Cellular)</strong>: When direct UDP fails, traffic relays through your TURN server (<code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">TURN_URLS</code> + <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">TURN_SHARED_SECRET</code>). Hosting <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">coturn</code> on a small VPS or using a metered TURN provider incurs outbound bandwidth fees proportional to video bitrate (typically ~1.0–2.5 Mbps, or ~0.45–1.1 GB/hour).
-          </li>
-          <li>
-            <strong>Firebase</strong>: Firestore signaling reads/writes and Cloud Functions (<code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">functions/</code>) run within Firebase Spark/Blaze quotas.
-          </li>
-        </ul>
       </section>
     </div>
   );

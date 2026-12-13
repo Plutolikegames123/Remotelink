@@ -17,11 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
-import com.google.android.gms.common.api.ApiException
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.GoogleAuthProvider
 import com.remotelink.host.databinding.ActivityMainBinding
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -35,30 +31,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var hostIdManager: HostIdManager
     private val signalingManager = FirebaseSignalingManager()
-    private val auth = FirebaseAuth.getInstance()
+    private val auth by lazy { FirebaseAuth.getInstance() }
 
     private var currentHostId: String? = null
     private var isOnline = false
     private var pendingSession: RemoteSessionDoc? = null
     private var heartbeatJob: Job? = null
-
-    private val googleSignInLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK) return@registerForActivityResult
-        val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
-        lifecycleScope.launch {
-            runCatching {
-                val account = task.getResult(ApiException::class.java)
-                val idToken = account.idToken ?: error("Missing Google ID token")
-                auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
-            }.onSuccess {
-                refreshSignedInState()
-            }.onFailure { err ->
-                Toast.makeText(this@MainActivity, "Sign-in failed: ${err.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -72,7 +50,6 @@ class MainActivity : AppCompatActivity() {
         val session = pendingSession
         val hostId = currentHostId
         if (result.resultCode != Activity.RESULT_OK || result.data == null || session == null || hostId == null) {
-            // User declined Android's system screen-capture dialog -> reject session cleanly
             if (session != null) {
                 lifecycleScope.launch {
                     runCatching {
@@ -111,9 +88,16 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         hostIdManager = HostIdManager(applicationContext)
+        binding.edtHostId.setText(hostIdManager.getSavedHostId())
+
+        val prefs = getSharedPreferences("remotelink_host_prefs", Context.MODE_PRIVATE)
+        binding.edtTurnUrl.setText(prefs.getString("turn_url", ""))
+        binding.edtTurnUser.setText(prefs.getString("turn_user", ""))
+        binding.edtTurnPass.setText(prefs.getString("turn_pass", ""))
+
         setupButtons()
         observeStates()
-        refreshSignedInState()
+        initializeAnonymousAuth()
     }
 
     override fun onResume() {
@@ -121,31 +105,42 @@ class MainActivity : AppCompatActivity() {
         updatePermissionViews()
     }
 
+    private fun initializeAnonymousAuth() {
+        binding.txtAccountStatus.text = "Ready (No login required)"
+        lifecycleScope.launch {
+            runCatching {
+                if (auth.currentUser == null) {
+                    auth.signInAnonymously().await()
+                }
+            }.onSuccess {
+                binding.txtAccountStatus.text = "Connected to RemoteLink network"
+                binding.btnToggleOnline.isEnabled = true
+                binding.txtConnectionStatus.text = "Status: Offline (Tap Go Online to accept connections)"
+            }.onFailure { err ->
+                binding.txtAccountStatus.text = "Firebase error: ${err.message}"
+                binding.txtConnectionStatus.text =
+                    "Enable Anonymous Sign-In in Firebase Console → Authentication → Sign-in method."
+            }
+        }
+    }
+
     private fun setupButtons() {
-        binding.btnSignIn.setOnClickListener {
-            if (auth.currentUser == null) {
-                val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                    .requestIdToken(getString(R.string.default_web_client_id))
-                    .requestEmail()
-                    .build()
-                val client = GoogleSignIn.getClient(this, gso)
-                googleSignInLauncher.launch(client.signInIntent)
-            } else {
-                setHostOnline(false)
-                auth.signOut()
-                refreshSignedInState()
+        binding.btnRandomHostId.setOnClickListener {
+            if (!isOnline) {
+                val next = hostIdManager.generateThreeDigitId()
+                binding.edtHostId.setText(next)
             }
         }
 
         binding.btnCopyHostId.setOnClickListener {
-            val id = currentHostId ?: return@setOnClickListener
+            val id = binding.edtHostId.text.toString().trim()
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("RemoteLink Host ID", hostIdManager.formatHostId(id)))
-            Toast.makeText(this, "Host ID copied", Toast.LENGTH_SHORT).show()
+            clipboard.setPrimaryClip(ClipData.newPlainText("RemoteLink Host ID", id))
+            Toast.makeText(this, "Host ID $id copied", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnToggleOnline.setOnClickListener {
-            setHostOnline(!isOnline)
+            toggleOnlineState(!isOnline)
         }
 
         binding.btnApprove.setOnClickListener {
@@ -180,6 +175,16 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+        }
+
+        binding.btnSaveTurn.setOnClickListener {
+            val prefs = getSharedPreferences("remotelink_host_prefs", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString("turn_url", binding.edtTurnUrl.text.toString().trim())
+                .putString("turn_user", binding.edtTurnUser.text.toString().trim())
+                .putString("turn_pass", binding.edtTurnPass.text.toString().trim())
+                .apply()
+            Toast.makeText(this, "TURN relay saved", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -224,104 +229,106 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun refreshSignedInState() {
+    private fun toggleOnlineState(enable: Boolean) {
         val user = auth.currentUser
         if (user == null) {
-            binding.txtAccountStatus.text = "Not signed in"
-            binding.btnSignIn.text = "Sign In"
-            binding.txtHostId.text = "--- --- ---"
-            binding.txtConnectionStatus.text = "Status: Sign in to register this device"
-            binding.btnToggleOnline.isEnabled = false
-            binding.btnCopyHostId.isEnabled = false
+            initializeAnonymousAuth()
             return
         }
 
-        binding.txtAccountStatus.text = user.displayName ?: user.email ?: "Signed In"
-        binding.btnSignIn.text = "Sign Out"
-        binding.txtConnectionStatus.text = "Status: Registering device..."
+        if (enable) {
+            val desiredId = binding.edtHostId.text.toString().filter { it.isDigit() }
+            if (desiredId.length != 3) {
+                Toast.makeText(this, "Enter a 3-digit Host ID (e.g. 123)", Toast.LENGTH_SHORT).show()
+                return
+            }
 
-        lifecycleScope.launch {
-            runCatching {
-                hostIdManager.ensureRegisteredHost(
-                    ownerUid = user.uid,
-                    online = false,
-                    sharingActive = ScreenCaptureService.isSharing.value,
-                    accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
-                )
-            }.onSuccess { hostId ->
-                currentHostId = hostId
-                binding.txtHostId.text = hostIdManager.formatHostId(hostId)
-                binding.btnToggleOnline.isEnabled = true
-                binding.btnCopyHostId.isEnabled = true
-                binding.txtConnectionStatus.text = "Status: Offline (Tap Go Online when ready)"
-            }.onFailure { err ->
-                binding.txtConnectionStatus.text = "Status: Registration error (${err.message})"
+            binding.btnToggleOnline.isEnabled = false
+            binding.txtConnectionStatus.text = "Status: Registering ID $desiredId..."
+
+            lifecycleScope.launch {
+                runCatching {
+                    hostIdManager.registerHostId(
+                        desiredId = desiredId,
+                        ownerUid = user.uid,
+                        online = true,
+                        sharingActive = ScreenCaptureService.isSharing.value,
+                        accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
+                    )
+                }.onSuccess { registeredId ->
+                    currentHostId = registeredId
+                    isOnline = true
+                    binding.edtHostId.isEnabled = false
+                    binding.btnRandomHostId.isEnabled = false
+                    binding.btnToggleOnline.isEnabled = true
+                    binding.btnToggleOnline.text = "Go Offline"
+                    binding.txtConnectionStatus.text = "Status: Online as ID $registeredId — Waiting for controller"
+                    startHeartbeatAndSignaling(user.uid, registeredId)
+                }.onFailure { err ->
+                    binding.btnToggleOnline.isEnabled = true
+                    binding.txtConnectionStatus.text = "Status: ${err.message}"
+                    Toast.makeText(this@MainActivity, err.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        } else {
+            isOnline = false
+            heartbeatJob?.cancel()
+            signalingManager.stopAll()
+            pendingSession = null
+            binding.cardPendingRequest.visibility = View.GONE
+            binding.edtHostId.isEnabled = true
+            binding.btnRandomHostId.isEnabled = true
+            binding.btnToggleOnline.text = "Go Online & Accept Connections"
+            binding.txtConnectionStatus.text = "Status: Offline"
+
+            val hostId = currentHostId ?: return
+            lifecycleScope.launch {
+                runCatching {
+                    hostIdManager.updateHeartbeat(
+                        hostId = hostId,
+                        online = false,
+                        sharingActive = ScreenCaptureService.isSharing.value,
+                        accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
+                    )
+                }
             }
         }
     }
 
-    private fun setHostOnline(enable: Boolean) {
-        val user = auth.currentUser ?: return
-        val hostId = currentHostId ?: return
-
-        isOnline = enable
-        binding.btnToggleOnline.text = if (enable) "Go Offline" else "Go Online & Accept Connections"
-        binding.txtConnectionStatus.text = if (enable) {
-            "Status: Online — Waiting for controller"
-        } else {
-            "Status: Offline"
-        }
-
-        lifecycleScope.launch {
-            runCatching {
-                hostIdManager.updateHeartbeat(
-                    hostId = hostId,
-                    online = enable,
-                    sharingActive = ScreenCaptureService.isSharing.value,
-                    accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
-                )
-            }
-        }
-
+    private fun startHeartbeatAndSignaling(uid: String, hostId: String) {
         heartbeatJob?.cancel()
-        if (enable) {
-            heartbeatJob = lifecycleScope.launch {
-                while (isActive && isOnline) {
-                    delay(45_000L)
-                    runCatching {
-                        hostIdManager.updateHeartbeat(
-                            hostId = hostId,
-                            online = true,
-                            sharingActive = ScreenCaptureService.isSharing.value,
-                            accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
-                        )
-                    }
+        heartbeatJob = lifecycleScope.launch {
+            while (isActive && isOnline) {
+                delay(45_000L)
+                runCatching {
+                    hostIdManager.updateHeartbeat(
+                        hostId = hostId,
+                        online = true,
+                        sharingActive = ScreenCaptureService.isSharing.value,
+                        accessibilityEnabled = RemoteControlAccessibilityService.isEnabled.value
+                    )
                 }
             }
-
-            signalingManager.listenForHostSessions(
-                hostUid = user.uid,
-                hostId = hostId,
-                onSessionChanged = { session ->
-                    if (session != null && session.status == "pending" && !ScreenCaptureService.isSharing.value) {
-                        pendingSession = session
-                        binding.txtPendingRequester.text =
-                            "${session.controllerLabel} wants to view and control your phone."
-                        binding.cardPendingRequest.visibility = View.VISIBLE
-                    } else if (session == null && pendingSession != null) {
-                        pendingSession = null
-                        binding.cardPendingRequest.visibility = View.GONE
-                    }
-                },
-                onError = { err ->
-                    binding.txtConnectionStatus.text = "Status: Signaling error (${err.message})"
-                }
-            )
-        } else {
-            signalingManager.stopAll()
-            pendingSession = null
-            binding.cardPendingRequest.visibility = View.GONE
         }
+
+        signalingManager.listenForHostSessions(
+            hostUid = uid,
+            hostId = hostId,
+            onSessionChanged = { session ->
+                if (session != null && session.status == "pending" && !ScreenCaptureService.isSharing.value) {
+                    pendingSession = session
+                    binding.txtPendingRequester.text =
+                        "${session.controllerLabel} wants to view and control your phone."
+                    binding.cardPendingRequest.visibility = View.VISIBLE
+                } else if (session == null && pendingSession != null) {
+                    pendingSession = null
+                    binding.cardPendingRequest.visibility = View.GONE
+                }
+            },
+            onError = { err ->
+                binding.txtConnectionStatus.text = "Status: Signaling error (${err.message})"
+            }
+        )
     }
 
     override fun onDestroy() {

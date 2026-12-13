@@ -29,7 +29,6 @@ import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import java.net.HttpURLConnection
 import java.net.URL
-import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 
 class WebRtcHostManager(
@@ -52,44 +51,66 @@ class WebRtcHostManager(
     private val pendingRemoteIce = mutableListOf<IceCandidate>()
 
     private suspend fun fetchIceServers(): List<PeerConnection.IceServer> = withContext(Dispatchers.IO) {
-        val defaults = listOf(
+        val servers = mutableListOf(
             PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
             PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
             PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer()
         )
-        return@withContext runCatching {
+
+        val prefs = context.getSharedPreferences("remotelink_host_prefs", Context.MODE_PRIVATE)
+        val customTurnUrl = prefs.getString("turn_url", "")?.trim() ?: ""
+        val customTurnUser = prefs.getString("turn_user", "")?.trim() ?: ""
+        val customTurnPass = prefs.getString("turn_pass", "")?.trim() ?: ""
+        if (customTurnUrl.isNotEmpty()) {
+            val urls = customTurnUrl.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            if (urls.isNotEmpty()) {
+                val builder = PeerConnection.IceServer.builder(urls)
+                if (customTurnUser.isNotEmpty()) builder.setUsername(customTurnUser)
+                if (customTurnPass.isNotEmpty()) builder.setPassword(customTurnPass)
+                servers.add(builder.createIceServer())
+                return@withContext servers
+            }
+        }
+
+        runCatching {
             val conn = (URL(BuildConfig.ICE_CONFIG_ENDPOINT).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 4000
-                readTimeout = 4000
+                connectTimeout = 3500
+                readTimeout = 3500
             }
-            if (conn.responseCode != 200) return@runCatching defaults
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val arr = json.optJSONArray("iceServers") ?: return@runCatching defaults
-            val parsed = mutableListOf<PeerConnection.IceServer>()
-            for (i in 0 until arr.length()) {
-                val entry = arr.getJSONObject(i)
-                val urlsField = entry.opt("urls")
-                val urlList = mutableListOf<String>()
-                if (urlsField is org.json.JSONArray) {
-                    for (j in 0 until urlsField.length()) {
-                        urlList.add(urlsField.getString(j))
+            if (conn.responseCode == 200) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val arr = json.optJSONArray("iceServers")
+                if (arr != null) {
+                    val parsed = mutableListOf<PeerConnection.IceServer>()
+                    for (i in 0 until arr.length()) {
+                        val entry = arr.getJSONObject(i)
+                        val urlsField = entry.opt("urls")
+                        val urlList = mutableListOf<String>()
+                        if (urlsField is org.json.JSONArray) {
+                            for (j in 0 until urlsField.length()) {
+                                urlList.add(urlsField.getString(j))
+                            }
+                        } else if (urlsField is String) {
+                            urlList.add(urlsField)
+                        }
+                        if (urlList.isEmpty()) continue
+                        val builder = PeerConnection.IceServer.builder(urlList)
+                        val user = entry.optString("username", "")
+                        val cred = entry.optString("credential", "")
+                        if (user.isNotEmpty() && cred.isNotEmpty()) {
+                            builder.setUsername(user)
+                            builder.setPassword(cred)
+                        }
+                        parsed.add(builder.createIceServer())
                     }
-                } else if (urlsField is String) {
-                    urlList.add(urlsField)
+                    if (parsed.isNotEmpty()) return@withContext parsed
                 }
-                if (urlList.isEmpty()) continue
-                val builder = PeerConnection.IceServer.builder(urlList)
-                val user = entry.optString("username", "")
-                val cred = entry.optString("credential", "")
-                if (user.isNotEmpty() && cred.isNotEmpty()) {
-                    builder.setUsername(user)
-                    builder.setPassword(cred)
-                }
-                parsed.add(builder.createIceServer())
             }
-            if (parsed.isEmpty()) defaults else parsed
-        }.getOrElse { defaults }
+        }
+
+        return@withContext servers
     }
 
     private fun computeCaptureResolution(): Pair<Int, Int> {
@@ -107,7 +128,6 @@ class WebRtcHostManager(
             rawH = m.heightPixels
         }
 
-        // Scale proportionally so longest side <= 1280px (even dimensions for hardware encoder)
         val maxLongSide = 1280f
         val longSide = maxOf(rawW, rawH).toFloat().coerceAtLeast(1f)
         val scale = if (longSide > maxLongSide) maxLongSide / longSide else 1f
@@ -151,7 +171,6 @@ class WebRtcHostManager(
             override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState) {
                 onIceStateChanged(newState)
                 if (newState == PeerConnection.IceConnectionState.DISCONNECTED) {
-                    // Attempt ICE restart to recover from transient network drops
                     restartIceOffer()
                 }
             }
@@ -204,10 +223,7 @@ class WebRtcHostManager(
             rtpSender.parameters = params
         }
 
-        // Create DataChannel for remote touch & navigation gestures
-        val dcInit = DataChannel.Init().apply {
-            ordered = true
-        }
+        val dcInit = DataChannel.Init().apply { ordered = true }
         val dc = pc.createDataChannel("remotelink-control", dcInit)
         dataChannel = dc
         dc.registerObserver(object : DataChannel.Observer {

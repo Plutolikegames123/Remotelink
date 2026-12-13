@@ -13,43 +13,22 @@
         android:padding="20dp">
 
         <!-- Header -->
-        <LinearLayout
-            android:layout_width="match_parent"
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:text="RemoteLink Host"
+            android:textColor="#0F172A"
+            android:textSize="22sp"
+            android:textStyle="bold" />
 
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="RemoteLink"
-                    android:textColor="#0F172A"
-                    android:textSize="22sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/txtAccountStatus"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="Not signed in"
-                    android:textColor="#475569"
-                    android:textSize="13sp" />
-            </LinearLayout>
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSignIn"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Sign In" />
-        </LinearLayout>
+        <TextView
+            android:id="@+id/txtAccountStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="Connecting..."
+            android:textColor="#475569"
+            android:textSize="13sp" />
 
         <!-- Visible Active Sharing Indicator Banner -->
         <com.google.android.material.card.MaterialCardView
@@ -97,7 +76,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Host ID Card -->
+        <!-- 3-Digit Host ID Card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -116,7 +95,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Your Host ID"
+                    android:text="3-Digit Host ID"
                     android:textColor="#475569"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -124,27 +103,42 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
-                    <TextView
-                        android:id="@+id/txtHostId"
+                    <EditText
+                        android:id="@+id/edtHostId"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:background="#F8FAFC"
                         android:fontFamily="monospace"
-                        android:text="--- --- ---"
+                        android:gravity="center"
+                        android:hint="123"
+                        android:inputType="number"
+                        android:maxLength="3"
+                        android:padding="10dp"
+                        android:text="123"
                         android:textColor="#0F172A"
                         android:textSize="28sp"
                         android:textStyle="bold" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnRandomHostId"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="New" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnCopyHostId"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Copy ID" />
+                        android:layout_marginStart="6dp"
+                        android:text="Copy" />
                 </LinearLayout>
 
                 <TextView
@@ -152,7 +146,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="Status: Sign in to register this device"
+                    android:text="Status: Ready"
                     android:textColor="#334155"
                     android:textSize="13sp" />
 
@@ -287,6 +281,67 @@
                     android:layout_marginTop="6dp"
                     android:visibility="gone"
                     android:text="Allow Notifications" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Optional TURN Relay Config for Mobile Data -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            app:cardBackgroundColor="#FFFFFF"
+            app:cardCornerRadius="8dp"
+            app:strokeColor="#E2E8F0"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Mobile Data TURN Relay (Optional)"
+                    android:textColor="#0F172A"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/edtTurnUrl"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="turn:standard.relay.metered.ca:80"
+                    android:inputType="textUri"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/edtTurnUser"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:hint="TURN username"
+                    android:inputType="text"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/edtTurnPass"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:hint="TURN credential"
+                    android:inputType="textPassword"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSaveTurn"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Save TURN Relay" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
