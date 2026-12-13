@@ -1,0 +1,296 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSessionId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHostId(id) {
+      return id is string && id.size() == 9 && id.matches('^[0-9]{9}$');
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHost(data, hostId) {
+      return data.keys().hasAll([
+          'hostId', 'ownerUid', 'deviceName', 'deviceModel', 'androidVersion',
+          'screenWidth', 'screenHeight', 'online', 'sharingActive',
+          'accessibilityEnabled', 'lastHeartbeat', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'hostId', 'ownerUid', 'deviceName', 'deviceModel', 'androidVersion',
+          'screenWidth', 'screenHeight', 'online', 'sharingActive',
+          'accessibilityEnabled', 'lastHeartbeat', 'createdAt', 'updatedAt'
+        ])
+        && data.hostId == hostId
+        && isValidHostId(data.hostId)
+        && data.ownerUid == request.auth.uid
+        && isValidId(data.ownerUid)
+        && data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 64
+        && data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 64
+        && data.androidVersion is string && data.androidVersion.size() >= 1 && data.androidVersion.size() <= 32
+        && data.screenWidth is int && data.screenWidth >= 100 && data.screenWidth <= 10000
+        && data.screenHeight is int && data.screenHeight >= 100 && data.screenHeight <= 10000
+        && data.online is bool
+        && data.sharingActive is bool
+        && data.accessibilityEnabled is bool
+        && data.lastHeartbeat is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSession(data, sessionId) {
+      return data.keys().hasAll([
+          'sessionId', 'hostId', 'hostUid', 'controllerUid', 'controllerLabel',
+          'status', 'offerSdp', 'offerType', 'answerSdp', 'answerType',
+          'hostResolution', 'endedBy', 'endReason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'hostId', 'hostUid', 'controllerUid', 'controllerLabel',
+          'status', 'offerSdp', 'offerType', 'answerSdp', 'answerType',
+          'hostResolution', 'endedBy', 'endReason', 'createdAt', 'updatedAt'
+        ])
+        && data.sessionId == sessionId
+        && isValidSessionId(data.sessionId)
+        && isValidHostId(data.hostId)
+        && isValidId(data.hostUid)
+        && isValidId(data.controllerUid)
+        && data.controllerLabel is string && data.controllerLabel.size() >= 1 && data.controllerLabel.size() <= 80
+        && data.status in ['pending', 'approved', 'rejected', 'active', 'ended', 'expired']
+        && data.offerSdp is string && data.offerSdp.size() <= 32768
+        && data.offerType in ['', 'offer']
+        && data.answerSdp is string && data.answerSdp.size() <= 32768
+        && data.answerType in ['', 'answer']
+        && data.hostResolution is string && data.hostResolution.size() <= 32
+        && data.endedBy in ['', 'host', 'controller', 'system']
+        && data.endReason is string && data.endReason.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIceCandidate(data) {
+      return data.keys().hasAll(['senderUid', 'role', 'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'])
+        && data.keys().hasOnly(['senderUid', 'role', 'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'])
+        && data.senderUid == request.auth.uid
+        && isValidId(data.senderUid)
+        && data.role in ['host', 'controller']
+        && data.candidate is string && data.candidate.size() >= 1 && data.candidate.size() <= 2048
+        && data.sdpMid is string && data.sdpMid.size() <= 64
+        && data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 32
+        && data.createdAt == request.time;
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isVerifiedUser() && resource.data.uid == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- Collection: /hosts/{hostId} ---
+    match /hosts/{hostId} {
+      // Verified users who enter a specific 9-digit Host ID can check device availability.
+      // Listing is strictly scoped to the owner's UID to prevent Host ID enumeration.
+      allow get: if isVerifiedUser() && isValidHostId(hostId);
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidHostId(hostId)
+        && isValidHost(incoming(), hostId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastHeartbeat == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidHostId(hostId)
+        && isValidHost(incoming(), hostId)
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().hostId == existing().hostId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().lastHeartbeat == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'deviceName', 'deviceModel', 'androidVersion',
+          'screenWidth', 'screenHeight', 'online', 'sharingActive',
+          'accessibilityEnabled', 'lastHeartbeat', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidHostId(hostId)
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    // --- Collection: /sessions/{sessionId} ---
+    match /sessions/{sessionId} {
+      allow get: if isVerifiedUser()
+        && isValidSessionId(sessionId)
+        && (existing().hostUid == request.auth.uid || existing().controllerUid == request.auth.uid);
+
+      allow list: if isVerifiedUser()
+        && (resource.data.hostUid == request.auth.uid || resource.data.controllerUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidSessionId(sessionId)
+        && isValidSession(incoming(), sessionId)
+        && incoming().controllerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().offerSdp == ''
+        && incoming().offerType == ''
+        && incoming().answerSdp == ''
+        && incoming().answerType == ''
+        && incoming().endedBy == ''
+        && incoming().endReason == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/hosts/$(incoming().hostId))
+        && get(/databases/$(database)/documents/hosts/$(incoming().hostId)).data.ownerUid == incoming().hostUid
+        && get(/databases/$(database)/documents/hosts/$(incoming().hostId)).data.online == true;
+
+      allow update: if isVerifiedUser()
+        && isValidSessionId(sessionId)
+        && isValidSession(incoming(), sessionId)
+        && incoming().sessionId == existing().sessionId
+        && incoming().hostId == existing().hostId
+        && incoming().hostUid == existing().hostUid
+        && incoming().controllerUid == existing().controllerUid
+        && incoming().controllerLabel == existing().controllerLabel
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && !(existing().status in ['rejected', 'ended', 'expired'])
+        && (
+          (
+            request.auth.uid == existing().hostUid
+            && existing().status == 'pending'
+            && incoming().status == 'approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          ||
+          (
+            request.auth.uid == existing().hostUid
+            && existing().status == 'pending'
+            && incoming().status == 'rejected'
+            && incoming().endedBy == 'host'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedBy', 'endReason', 'updatedAt'])
+          )
+          ||
+          (
+            request.auth.uid == existing().hostUid
+            && existing().status in ['approved', 'active']
+            && incoming().status in ['approved', 'active']
+            && incoming().offerType == 'offer'
+            && incoming().offerSdp.size() > 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['offerSdp', 'offerType', 'hostResolution', 'status', 'updatedAt'])
+          )
+          ||
+          (
+            request.auth.uid == existing().controllerUid
+            && existing().status in ['approved', 'active']
+            && incoming().status in ['approved', 'active']
+            && incoming().answerType == 'answer'
+            && incoming().answerSdp.size() > 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['answerSdp', 'answerType', 'status', 'updatedAt'])
+          )
+          ||
+          (
+            (request.auth.uid == existing().hostUid || request.auth.uid == existing().controllerUid)
+            && existing().status in ['pending', 'approved', 'active']
+            && incoming().status == 'ended'
+            && (
+              (request.auth.uid == existing().hostUid && incoming().endedBy == 'host')
+              ||
+              (request.auth.uid == existing().controllerUid && incoming().endedBy == 'controller')
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedBy', 'endReason', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      // --- Subcollection: /sessions/{sessionId}/iceCandidates/{candidateId} ---
+      match /iceCandidates/{candidateId} {
+        allow get: if isVerifiedUser()
+          && isValidSessionId(sessionId)
+          && isValidId(candidateId)
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && (
+            get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid
+            || get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid
+          );
+
+        allow list: if isVerifiedUser()
+          && isValidSessionId(sessionId)
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && (
+            get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid
+            || get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid
+          );
+
+        allow create: if isVerifiedUser()
+          && isValidSessionId(sessionId)
+          && isValidId(candidateId)
+          && isValidIceCandidate(incoming())
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && !(get(/databases/$(database)/documents/sessions/$(sessionId)).data.status in ['rejected', 'ended', 'expired'])
+          && (
+            (incoming().role == 'host' && get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid)
+            ||
+            (incoming().role == 'controller' && get(/databases/$(database)/documents/sessions/$(sessionId)).data.controllerUid == request.auth.uid)
+          );
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

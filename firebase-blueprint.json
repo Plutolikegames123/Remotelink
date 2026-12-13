@@ -1,0 +1,252 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated RemoteLink operator or host owner profile.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "HostDevice": {
+      "title": "HostDevice",
+      "description": "Registered Android Host device indexed by its unique 9-digit Host ID.",
+      "type": "object",
+      "properties": {
+        "hostId": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 9,
+          "pattern": "^[0-9]{9}$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "deviceModel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "androidVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "screenWidth": {
+          "type": "integer"
+        },
+        "screenHeight": {
+          "type": "integer"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "sharingActive": {
+          "type": "boolean"
+        },
+        "accessibilityEnabled": {
+          "type": "boolean"
+        },
+        "lastHeartbeat": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "hostId",
+        "ownerUid",
+        "deviceName",
+        "deviceModel",
+        "androidVersion",
+        "screenWidth",
+        "screenHeight",
+        "online",
+        "sharingActive",
+        "accessibilityEnabled",
+        "lastHeartbeat",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ControlSession": {
+      "title": "ControlSession",
+      "description": "Authorized WebRTC remote viewing and touch-control signaling session.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 9,
+          "pattern": "^[0-9]{9}$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "controllerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "controllerLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "active", "ended", "expired"]
+        },
+        "offerSdp": {
+          "type": "string",
+          "maxLength": 32768
+        },
+        "offerType": {
+          "type": "string",
+          "enum": ["", "offer"]
+        },
+        "answerSdp": {
+          "type": "string",
+          "maxLength": 32768
+        },
+        "answerType": {
+          "type": "string",
+          "enum": ["", "answer"]
+        },
+        "hostResolution": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "endedBy": {
+          "type": "string",
+          "enum": ["", "host", "controller", "system"]
+        },
+        "endReason": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "hostId",
+        "hostUid",
+        "controllerUid",
+        "controllerLabel",
+        "status",
+        "offerSdp",
+        "offerType",
+        "answerSdp",
+        "answerType",
+        "hostResolution",
+        "endedBy",
+        "endReason",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IceCandidate": {
+      "title": "IceCandidate",
+      "description": "WebRTC ICE candidate exchanged within an active ControlSession.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["host", "controller"]
+        },
+        "candidate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "sdpMid": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "sdpMLineIndex": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["senderUid", "role", "candidate", "sdpMid", "sdpMLineIndex", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user profile metadata."
+    },
+    "/hosts/{hostId}": {
+      "schema": { "$ref": "#/entities/HostDevice" },
+      "description": "Active and registered Android host devices keyed by 9-digit Host ID."
+    },
+    "/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ControlSession" },
+      "description": "WebRTC signaling and authorization sessions between a Controller and a Host."
+    },
+    "/sessions/{sessionId}/iceCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "ICE candidates exchanged between Host and Controller for NAT traversal."
+    }
+  }
+}
