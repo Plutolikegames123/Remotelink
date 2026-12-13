@@ -11,8 +11,8 @@ android {
         applicationId = "com.remotelink.host"
         minSdk = 29
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -57,7 +57,13 @@ android {
                 "META-INF/INDEX.LIST",
                 "META-INF/DEPENDENCIES",
                 "META-INF/LICENSE*",
-                "META-INF/NOTICE*"
+                "META-INF/NOTICE*",
+                "META-INF/*.version",
+                "META-INF/*.kotlin_module",
+                "META-INF/com.android.tools/**",
+                "DebugProbesKt.bin",
+                "kotlin/**",
+                "**/*.proto"
             )
         }
     }
@@ -79,8 +85,7 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")

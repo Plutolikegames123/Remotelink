@@ -2,6 +2,7 @@ package com.remotelink.host
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.AppOpsManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -9,7 +10,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
@@ -18,10 +18,9 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -36,12 +35,20 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : ComponentActivity() {
+
+    companion object {
+        private const val PREFS_ONBOARDING = "remotelink_onboarding"
+        private const val KEY_ONBOARDING_DONE = "first_launch_setup_v1"
+    }
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var hostIdManager: HostIdManager
     private val signalingManager = FirebaseSignalingManager()
     private val auth by lazy { FirebaseAuth.getInstance() }
+    private val onboardingPrefs by lazy {
+        getSharedPreferences(PREFS_ONBOARDING, Context.MODE_PRIVATE)
+    }
 
     private var currentHostId: String? = null
     private var isActivated = false
@@ -51,22 +58,37 @@ class MainActivity : AppCompatActivity() {
     private var pendingAutoCallAction: (() -> Unit)? = null
     private var inAppHangUpExpanded = false
 
+    // Automatic first-launch permission sequence flags
+    private var isRuntimePromptInFlight = false
+    private var askedNotifInPass = false
+    private var askedMicInPass = false
+    private var askedRestrictionsInPass = false
+    private var askedAccessibilityInPass = false
+    private var activeSetupDialog: AlertDialog? = null
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
-        updatePermissionViews()
+        isRuntimePromptInFlight = false
+        runNextFirstLaunchStep()
     }
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        updatePermissionViews()
-        if (granted) {
-            pendingAutoCallAction?.invoke()
-        } else {
-            Toast.makeText(this, "Microphone permission is needed for audio calls.", Toast.LENGTH_SHORT).show()
-        }
+        val autoCall = pendingAutoCallAction
         pendingAutoCallAction = null
+        if (autoCall != null) {
+            if (granted) {
+                autoCall.invoke()
+            } else {
+                Toast.makeText(this, "Microphone permission is needed for audio calls.", Toast.LENGTH_SHORT).show()
+            }
+            return@registerForActivityResult
+        }
+
+        isRuntimePromptInFlight = false
+        runNextFirstLaunchStep()
     }
 
     private val mediaProjectionLauncher = registerForActivityResult(
@@ -140,13 +162,108 @@ class MainActivity : AppCompatActivity() {
         setupButtons()
         observeStates()
         initializeAnonymousAuth()
+        runNextFirstLaunchStep()
     }
 
     override fun onResume() {
         super.onResume()
-        updatePermissionViews()
         syncActivationButtonUi()
         updateCallUi()
+        runNextFirstLaunchStep()
+    }
+
+    private fun runNextFirstLaunchStep() {
+        if (isFinishing || isDestroyed) return
+        if (onboardingPrefs.getBoolean(KEY_ONBOARDING_DONE, false)) return
+        if (isRuntimePromptInFlight || activeSetupDialog?.isShowing == true) return
+
+        // 1. Notifications (Android 13+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !areNotificationsReallyEnabled() &&
+            !askedNotifInPass
+        ) {
+            askedNotifInPass = true
+            isRuntimePromptInFlight = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+
+        // 2. Microphone (Audio Call)
+        if (!hasMicPermission() && !askedMicInPass) {
+            askedMicInPass = true
+            isRuntimePromptInFlight = true
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+
+        // 3. Allow Restricted Settings (Android 13+)
+        if (!areRestrictedSettingsAllowed() && !askedRestrictionsInPass) {
+            askedRestrictionsInPass = true
+            activeSetupDialog = AlertDialog.Builder(this)
+                .setTitle("Allow Restricted Settings")
+                .setMessage(
+                    "To enable remote touch control:\n\n" +
+                        "1. Tap Open App Info.\n" +
+                        "2. Tap the 3-dot menu (⋮) at top-right.\n" +
+                        "3. Tap 'Allow restricted settings', then come back."
+                )
+                .setCancelable(false)
+                .setPositiveButton("Open App Info") { _, _ ->
+                    activeSetupDialog = null
+                    openAppInfoSettings()
+                }
+                .setNegativeButton("Skip") { _, _ ->
+                    activeSetupDialog = null
+                    runNextFirstLaunchStep()
+                }
+                .show()
+            return
+        }
+
+        // 4. Remote Touch (Accessibility)
+        if (!isAccessibilityEnabled() && !askedAccessibilityInPass) {
+            askedAccessibilityInPass = true
+            activeSetupDialog = AlertDialog.Builder(this)
+                .setTitle("Enable Remote Touch")
+                .setMessage(
+                    "Turn ON 'RemoteLink Touch Control' inside Accessibility → Installed apps (or Downloaded apps) so the controller can tap and swipe."
+                )
+                .setCancelable(false)
+                .setPositiveButton("Open Accessibility") { _, _ ->
+                    activeSetupDialog = null
+                    openAccessibilitySettings()
+                }
+                .setNegativeButton("Later") { _, _ ->
+                    activeSetupDialog = null
+                    onboardingPrefs.edit().putBoolean(KEY_ONBOARDING_DONE, true).apply()
+                }
+                .show()
+            return
+        }
+
+        onboardingPrefs.edit().putBoolean(KEY_ONBOARDING_DONE, true).apply()
+    }
+
+    private fun openAppInfoSettings() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
+        }
+        startActivity(intent)
+    }
+
+    private fun openAccessibilitySettings() {
+        val componentName = ComponentName(
+            packageName,
+            RemoteControlAccessibilityService::class.java.name
+        ).flattenToString()
+        val bundle = Bundle().apply {
+            putString(":settings:fragment_args_key", componentName)
+        }
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            putExtra(":settings:fragment_args_key", componentName)
+            putExtra(":settings:show_fragment_args", bundle)
+        }
+        startActivity(intent)
     }
 
     private fun initializeAnonymousAuth() {
@@ -186,6 +303,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnToggleOnline.setOnClickListener {
+            if (!isActivated && !isAccessibilityEnabled()) {
+                val title: String
+                val message: String
+                val actionLabel: String
+                val actionIntent: () -> Unit
+                if (!areRestrictedSettingsAllowed()) {
+                    title = "Allow Restricted Settings"
+                    message = "Tap Open App Info → 3-dot menu (⋮) → Allow restricted settings before turning on Remote Touch."
+                    actionLabel = "Open App Info"
+                    actionIntent = { openAppInfoSettings() }
+                } else {
+                    title = "Remote Touch Is Off"
+                    message = "Turn ON 'RemoteLink Touch Control' in Accessibility Settings so the controller can tap and swipe."
+                    actionLabel = "Open Accessibility"
+                    actionIntent = { openAccessibilitySettings() }
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setMessage(message)
+                    .setPositiveButton(actionLabel) { _, _ -> actionIntent() }
+                    .setNegativeButton("Activate View-Only") { _, _ -> setActivatedState(true) }
+                    .show()
+                return@setOnClickListener
+            }
             setActivatedState(!isActivated)
         }
 
@@ -238,53 +379,6 @@ class MainActivity : AppCompatActivity() {
         binding.btnInAppHangUp.setOnClickListener {
             VoiceCallService.hangUp(applicationContext)
         }
-
-        binding.btnAllowRestricted.setOnClickListener {
-            val appInfoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", packageName, null)
-            }
-            startActivity(appInfoIntent)
-        }
-
-        binding.btnEnableAccessibility.setOnClickListener {
-            val componentName = ComponentName(
-                packageName,
-                RemoteControlAccessibilityService::class.java.name
-            ).flattenToString()
-            val bundle = Bundle().apply {
-                putString(":settings:fragment_args_key", componentName)
-            }
-            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                putExtra(":settings:fragment_args_key", componentName)
-                putExtra(":settings:show_fragment_args", bundle)
-            }
-            startActivity(intent)
-        }
-
-        binding.btnGrantNotifications.setOnClickListener {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-                !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
-            ) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                return@setOnClickListener
-            }
-            val notifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-            }
-            startActivity(notifIntent)
-        }
-
-        binding.btnGrantMic.setOnClickListener {
-            if (hasMicPermission()) {
-                val appInfoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", packageName, null)
-                }
-                startActivity(appInfoIntent)
-            } else {
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
     }
 
     private fun observeStates() {
@@ -314,7 +408,6 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             RemoteControlAccessibilityService.isEnabled.collectLatest {
-                updatePermissionViews()
                 updateCallUi()
             }
         }
@@ -336,7 +429,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // AccessibilityService renders system-wide overlay when enabled; show in-app bubble when Accessibility is off
         val showInAppBubble = callState != VoiceCallUiState.IDLE && !RemoteControlAccessibilityService.isEnabled.value
         if (showInAppBubble) {
             binding.layoutInAppCallBubble.visibility = View.VISIBLE
@@ -406,38 +498,14 @@ class MainActivity : AppCompatActivity() {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun applyPermissionBadge(label: TextView, enabled: Boolean, activeText: String, inactiveText: String) {
-        if (enabled) {
-            label.text = "\u2713 $activeText"
-            label.setTextColor(Color.parseColor("#15803D"))
-        } else {
-            label.text = inactiveText
-            label.setTextColor(Color.parseColor("#64748B"))
-        }
-    }
-
-    private fun updatePermissionViews() {
-        val restrictedAllowed = areRestrictedSettingsAllowed()
-        applyPermissionBadge(binding.txtRestrictionsStatus, restrictedAllowed, "Allowed", "Not Allowed")
-
-        val accEnabled = isAccessibilityEnabled()
-        applyPermissionBadge(binding.txtAccessibilityState, accEnabled, "Enabled", "Disabled")
-
-        val notifEnabled = areNotificationsReallyEnabled()
-        applyPermissionBadge(binding.txtNotificationState, notifEnabled, "Enabled", "Disabled")
-
-        val micGranted = hasMicPermission()
-        applyPermissionBadge(binding.txtMicState, micGranted, "Enabled", "Disabled")
-    }
-
     private fun syncActivationButtonUi() {
         if (isActivated) {
             binding.btnToggleOnline.text = "DEACTIVATE"
-            binding.btnToggleOnline.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#DC2626"))
+            binding.btnToggleOnline.setBackgroundResource(R.drawable.bg_btn_red)
             binding.btnToggleOnline.setTextColor(Color.WHITE)
         } else {
             binding.btnToggleOnline.text = "ACTIVATE"
-            binding.btnToggleOnline.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0F172A"))
+            binding.btnToggleOnline.setBackgroundResource(R.drawable.bg_btn_dark)
             binding.btnToggleOnline.setTextColor(Color.WHITE)
         }
     }
@@ -566,6 +634,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        activeSetupDialog?.dismiss()
+        activeSetupDialog = null
         heartbeatJob?.cancel()
         callTimerJob?.cancel()
         if (!ScreenCaptureService.isSharing.value) {

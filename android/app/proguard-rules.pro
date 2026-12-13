@@ -1,7 +1,8 @@
 -keep class org.webrtc.** { *; }
 -dontwarn org.webrtc.**
--keep class com.remotelink.host.** { *; }
 -keepattributes Signature,InnerClasses,EnclosingMethod
 -keepattributes *Annotation*
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
+-repackageclasses 'o'
+-allowaccessmodification
