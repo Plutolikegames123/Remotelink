@@ -378,21 +378,6 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "GDrive storage selected (Google Sign-In ready)", Toast.LENGTH_SHORT).show()
         }
 
-        binding.btnFilterNormal.setOnClickListener {
-            selectedFilter = "Normal"
-            syncFilterUi()
-        }
-
-        binding.btnFilterGreen.setOnClickListener {
-            selectedFilter = "Green"
-            syncFilterUi()
-        }
-
-        binding.btnFilterGrey.setOnClickListener {
-            selectedFilter = "Thermal"
-            syncFilterUi()
-        }
-
         binding.btnRandomHostId.setOnClickListener {
             if (!isActivated) {
                 val next = hostIdManager.generateThreeDigitId()
@@ -445,15 +430,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
             setActivatedState(!isActivated)
-        }
-
-        binding.btnCheckForUpdates.setOnClickListener {
-            Toast.makeText(this, "Checking for updates (v1.7) — App is up to date!", Toast.LENGTH_LONG).show()
-            val updateUrl = "https://plutolikegames123.github.io/Remotelink/RemoteLink-Host.apk"
-            runCatching {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateUrl))
-                startActivity(intent)
-            }
         }
 
         binding.btnApprove.setOnClickListener {
@@ -592,21 +568,6 @@ class MainActivity : ComponentActivity() {
 
         binding.btnStorageGdrive.setBackgroundResource(if (isGdrive) R.drawable.bg_btn_dark else R.drawable.bg_btn_outline)
         binding.btnStorageGdrive.setTextColor(if (isGdrive) Color.WHITE else Color.parseColor("#0F172A"))
-    }
-
-    private fun syncFilterUi() {
-        val isNorm = selectedFilter == "Normal"
-        val isGreen = selectedFilter == "Green"
-        val isThermal = selectedFilter == "Thermal"
-
-        binding.btnFilterNormal.setBackgroundResource(if (isNorm) R.drawable.bg_btn_dark else R.drawable.bg_btn_outline)
-        binding.btnFilterNormal.setTextColor(if (isNorm) Color.WHITE else Color.parseColor("#0F172A"))
-
-        binding.btnFilterGreen.setBackgroundResource(if (isGreen) R.drawable.bg_btn_dark else R.drawable.bg_btn_outline)
-        binding.btnFilterGreen.setTextColor(if (isGreen) Color.WHITE else Color.parseColor("#0F172A"))
-
-        binding.btnFilterGrey.setBackgroundResource(if (isThermal) R.drawable.bg_btn_dark else R.drawable.bg_btn_outline)
-        binding.btnFilterGrey.setTextColor(if (isThermal) Color.WHITE else Color.parseColor("#0F172A"))
     }
 
     private fun syncActiveSharingCard() {

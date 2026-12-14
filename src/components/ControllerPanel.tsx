@@ -513,122 +513,88 @@ export function ControllerPanel() {
             onSendAction={sendAction}
           />
 
-          {/* Compact Floating Controls inside True Fullscreen */}
-          {isFullView && (
-            <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
-              {showOverlayControls && (
-                <div className="flex items-center gap-1 bg-slate-950/80 backdrop-blur border border-slate-700/80 rounded-md p-1 shadow-lg">
-                  {callState === 'idle' && (
-                    <button
-                      type="button"
-                      onClick={() => void startOrAnswerCall()}
-                      title={incomingCallPending ? 'Join audio call' : 'Start 1-tap audio call'}
-                      className={`p-1.5 text-white bg-emerald-600 hover:bg-emerald-700 rounded cursor-pointer ${
-                        incomingCallPending ? 'animate-pulse' : ''
-                      }`}
-                    >
-                      <Phone className="w-4 h-4" />
-                    </button>
-                  )}
-                  {hostMode === 'cctv' ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={toggleCctvTorch}
-                        disabled={!dataChannelReady || !cctvState.hasTorch}
-                        title={
-                          !cctvState.hasTorch
-                            ? 'Flashlight unavailable'
-                            : cctvState.torch
-                              ? 'Turn Flashlight Off'
-                              : 'Turn Flashlight On'
-                        }
-                        className={`p-1.5 rounded cursor-pointer disabled:opacity-40 ${
-                          cctvState.torch
-                            ? 'bg-amber-500 text-slate-950 hover:bg-amber-600'
-                            : 'text-slate-200 hover:bg-slate-800'
-                        }`}
-                      >
-                        {cctvState.torch ? (
-                          <Flashlight className="w-4 h-4" />
-                        ) : (
-                          <FlashlightOff className="w-4 h-4" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={switchCctvCamera}
-                        disabled={!dataChannelReady}
-                        title="Switch Front / Back Camera"
-                        className="p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 rounded cursor-pointer"
-                      >
-                        <SwitchCamera className="w-4 h-4" />
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void sendAction({ type: 'nav', action: 'back' })}
-                        disabled={!dataChannelReady}
-                        title="Back"
-                        className="p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 rounded cursor-pointer"
-                      >
-                        <ArrowLeft className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void sendAction({ type: 'nav', action: 'home' })}
-                        disabled={!dataChannelReady}
-                        title="Home"
-                        className="p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 rounded cursor-pointer"
-                      >
-                        <Circle className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void sendAction({ type: 'nav', action: 'recents' })}
-                        disabled={!dataChannelReady}
-                        title="Recents"
-                        className="p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 rounded cursor-pointer"
-                      >
-                        <Square className="w-4 h-4" />
-                      </button>
-                    </>
-                  )}
-                  <div className="w-px h-4 bg-slate-700 mx-0.5" />
+          {/* Floating Slide-Animation Action Panel for CCTV in Fullscreen */}
+          {isFullView && hostMode === 'cctv' && (
+            <div className="absolute bottom-6 left-6 z-30 flex items-center gap-2">
+              <div
+                className={`flex items-center gap-1.5 bg-slate-950/90 backdrop-blur border border-slate-700 rounded-full px-3 py-2 shadow-2xl transition-all duration-300 ease-in-out ${
+                  showOverlayControls
+                    ? 'translate-x-0 opacity-100 scale-100'
+                    : '-translate-x-12 opacity-0 scale-95 pointer-events-none'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={toggleCctvTorch}
+                  disabled={!dataChannelReady || !cctvState.hasTorch}
+                  title={cctvState.torch ? 'Turn Flashlight Off' : 'Turn Flashlight On'}
+                  className={`p-2 rounded-full cursor-pointer disabled:opacity-40 transition-colors ${
+                    cctvState.torch
+                      ? 'bg-amber-500 text-slate-950 hover:bg-amber-600'
+                      : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  {cctvState.torch ? <Flashlight className="w-4 h-4" /> : <FlashlightOff className="w-4 h-4" />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={switchCctvCamera}
+                  disabled={!dataChannelReady}
+                  title="Switch Front / Back Camera"
+                  className="p-2 rounded-full bg-slate-800 text-slate-200 hover:bg-slate-700 disabled:opacity-40 transition-colors cursor-pointer"
+                >
+                  <SwitchCamera className="w-4 h-4" />
+                </button>
+
+                <div className="relative">
                   <button
                     type="button"
-                    onClick={() => void toggleFullscreen()}
-                    title="Exit Fullscreen"
-                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-100 hover:bg-slate-800 rounded cursor-pointer"
+                    onClick={() => setShowFilterDropdown((prev) => !prev)}
+                    title="Camera Filter FX"
+                    className="p-2 rounded-full bg-slate-800 text-emerald-400 hover:bg-slate-700 transition-colors cursor-pointer"
                   >
-                    <Minimize2 className="w-3.5 h-3.5" />
-                    <span>Exit</span>
+                    <Palette className="w-4 h-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDisconnect()}
-                    title="Disconnect"
-                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded cursor-pointer"
-                  >
-                    <PhoneOff className="w-3.5 h-3.5" />
-                    <span>End</span>
-                  </button>
+
+                  {showFilterDropdown && (
+                    <div className="absolute bottom-12 left-0 w-36 bg-slate-900 border border-slate-700 rounded-md shadow-xl py-1 z-50">
+                      {(['normal', 'green', 'thermal', 'noir'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => {
+                            setCctvFilter(f);
+                            setShowFilterDropdown(false);
+                          }}
+                          className={`w-full text-left px-3 py-1.5 text-xs capitalize hover:bg-slate-800 transition-colors ${
+                            cctvFilter === f ? 'text-emerald-400 font-bold' : 'text-slate-200'
+                          }`}
+                        >
+                          {f === 'green' ? 'Green Vision' : f === 'thermal' ? 'Thermal' : f}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
+
+                <button
+                  type="button"
+                  onClick={() => void toggleFullscreen()}
+                  title="Exit Fullscreen"
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-800 hover:bg-slate-700 rounded-full transition-colors cursor-pointer"
+                >
+                  Exit
+                </button>
+              </div>
 
               <button
                 type="button"
                 onClick={() => setShowOverlayControls((v) => !v)}
-                title={showOverlayControls ? 'Hide floating bar' : 'Show floating bar'}
-                className="p-2 text-slate-200 bg-slate-950/70 hover:bg-slate-900 border border-slate-700/80 rounded-md shadow-lg cursor-pointer"
+                title={showOverlayControls ? 'Collapse tools' : 'Expand CCTV tools'}
+                className="w-12 h-12 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xl flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
               >
-                {showOverlayControls ? (
-                  <EyeOff className="w-4 h-4" />
-                ) : (
-                  <Eye className="w-4 h-4" />
-                )}
+                <Palette className="w-5 h-5" />
               </button>
             </div>
           )}
