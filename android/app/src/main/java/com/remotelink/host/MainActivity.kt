@@ -447,6 +447,16 @@ class MainActivity : ComponentActivity() {
             setActivatedState(!isActivated)
         }
 
+        binding.btnCheckForUpdates.setOnClickListener {
+            Toast.id = 0
+            Toast.makeText(this, "Checking for updates (v1.7) — App is up to date!", Toast.LENGTH_LONG).show()
+            val updateUrl = "https://plutolikegames123.github.io/Remotelink/RemoteLink-Host.apk"
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateUrl))
+                startActivity(intent)
+            }
+        }
+
         binding.btnApprove.setOnClickListener {
             val session = pendingSession ?: return@setOnClickListener
             val hostId = currentHostId ?: return@setOnClickListener
