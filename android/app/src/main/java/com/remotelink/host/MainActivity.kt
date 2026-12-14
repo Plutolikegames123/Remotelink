@@ -57,6 +57,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private var selectedMode: HostMode = HostMode.SCREEN
+    private var selectedStorage: String = "Internal"
+    private var selectedFilter: String = "Normal"
     private var currentHostId: String? = null
     private var isActivated = false
     private var pendingSession: RemoteSessionDoc? = null
@@ -358,6 +360,39 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        binding.btnStorageInternal.setOnClickListener {
+            selectedStorage = "Internal"
+            syncStorageUi()
+            Toast.makeText(this, "Storage set to Internal", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnStorageSd.setOnClickListener {
+            selectedStorage = "SD Card"
+            syncStorageUi()
+            Toast.makeText(this, "Storage set to SD Card", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnStorageGdrive.setOnClickListener {
+            selectedStorage = "GDrive"
+            syncStorageUi()
+            Toast.makeText(this, "GDrive storage selected (Google Sign-In ready)", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnFilterNormal.setOnClickListener {
+            selectedFilter = "Normal"
+            syncFilterUi()
+        }
+
+        binding.btnFilterGreen.setOnClickListener {
+            selectedFilter = "Green"
+            syncFilterUi()
+        }
+
+        binding.btnFilterGrey.setOnClickListener {
+            selectedFilter = "Thermal"
+            syncFilterUi()
+        }
+
         binding.btnRandomHostId.setOnClickListener {
             if (!isActivated) {
                 val next = hostIdManager.generateThreeDigitId()
@@ -518,6 +553,7 @@ class MainActivity : ComponentActivity() {
         val isCctv = selectedMode == HostMode.CCTV
         binding.btnModeScreen.isEnabled = !isActivated
         binding.btnModeCctv.isEnabled = !isActivated
+        binding.layoutCctvSettings.visibility = if (isCctv && !isActivated) View.VISIBLE else View.GONE
 
         if (isCctv) {
             binding.btnModeScreen.setBackgroundResource(R.drawable.bg_btn_outline)
@@ -532,6 +568,36 @@ class MainActivity : ComponentActivity() {
         }
         binding.btnModeScreen.alpha = if (isActivated && isCctv) 0.55f else 1f
         binding.btnModeCctv.alpha = if (isActivated && !isCctv) 0.55f else 1f
+    }
+
+    private fun syncStorageUi() {
+        val isInt = selectedStorage == "Internal"
+        val isSd = selectedStorage == "SD Card"
+        val isGdrive = selectedStorage == "GDrive"
+
+        binding.btnStorageInternal.setBackgroundResource(if (isInt) R.drawable.bg_btn_dark else R.drawable.bg_btn_outline)
+        binding.btnStorageInternal.setTextColor(if (isInt) Color.WHITE else Color.parseColor("#0F172A"))
+
+        binding.btnStorageSd.setBackgroundResource(if (isSd) R.drawable.bg_btn_dark else R.drawable.bg_btn_outline)
+        binding.btnStorageSd.setTextColor(if (isSd) Color.WHITE else Color.parseColor("#0F172A"))
+
+        binding.btnStorageGdrive.setBackgroundResource(if (isGdrive) R.drawable.bg_btn_dark else R.drawable.bg_btn_outline)
+        binding.btnStorageGdrive.setTextColor(if (isGdrive) Color.WHITE else Color.parseColor("#0F172A"))
+    }
+
+    private fun syncFilterUi() {
+        val isNorm = selectedFilter == "Normal"
+        val isGreen = selectedFilter == "Green"
+        val isThermal = selectedFilter == "Thermal"
+
+        binding.btnFilterNormal.setBackgroundResource(if (isNorm) R.drawable.bg_btn_dark else R.drawable.bg_btn_outline)
+        binding.btnFilterNormal.setTextColor(if (isNorm) Color.WHITE else Color.parseColor("#0F172A"))
+
+        binding.btnFilterGreen.setBackgroundResource(if (isGreen) R.drawable.bg_btn_dark else R.drawable.bg_btn_outline)
+        binding.btnFilterGreen.setTextColor(if (isGreen) Color.WHITE else Color.parseColor("#0F172A"))
+
+        binding.btnFilterGrey.setBackgroundResource(if (isThermal) R.drawable.bg_btn_dark else R.drawable.bg_btn_outline)
+        binding.btnFilterGrey.setTextColor(if (isThermal) Color.WHITE else Color.parseColor("#0F172A"))
     }
 
     private fun syncActiveSharingCard() {
