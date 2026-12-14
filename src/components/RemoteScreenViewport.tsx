@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { RemoteActionPayload } from '../types/remotelink';
+import type { HostStreamMode, RemoteActionPayload } from '../types/remotelink';
 
 interface RemoteScreenViewportProps {
   stream: MediaStream | null;
   dataChannelReady: boolean;
   accessibilityEnabled: boolean;
+  hostMode?: HostStreamMode;
   onSendAction: (payload: RemoteActionPayload) => boolean;
 }
 
@@ -28,8 +29,10 @@ export function RemoteScreenViewport({
   stream,
   dataChannelReady,
   accessibilityEnabled,
+  hostMode = 'screen',
   onSendAction,
 }: RemoteScreenViewportProps) {
+  const isCctv = hostMode === 'cctv';
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [ripples, setRipples] = useState<RippleFeedback[]>([]);
 
@@ -121,6 +124,7 @@ export function RemoteScreenViewport({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLVideoElement>) => {
+    if (isCctv) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const coords = getNormalizedCoords(e.clientX, e.clientY);
     if (!coords) return;
@@ -150,7 +154,7 @@ export function RemoteScreenViewport({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLVideoElement>) => {
-    if (!pointerActiveRef.current || pointerIdRef.current !== e.pointerId) return;
+    if (isCctv || !pointerActiveRef.current || pointerIdRef.current !== e.pointerId) return;
     const coords = getNormalizedCoords(e.clientX, e.clientY);
     if (!coords || !startPointRef.current) return;
 
@@ -170,7 +174,7 @@ export function RemoteScreenViewport({
   };
 
   const finishPointer = (e: React.PointerEvent<HTMLVideoElement>) => {
-    if (!pointerActiveRef.current || pointerIdRef.current !== e.pointerId) return;
+    if (isCctv || !pointerActiveRef.current || pointerIdRef.current !== e.pointerId) return;
     clearLongPressTimer();
     pointerActiveRef.current = false;
     pointerIdRef.current = null;
@@ -223,6 +227,7 @@ export function RemoteScreenViewport({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLVideoElement>) => {
+    if (isCctv) return;
     const now = performance.now();
     if (now - lastWheelTsRef.current < 120) return;
     const coords = getNormalizedCoords(e.clientX, e.clientY);
@@ -263,7 +268,7 @@ export function RemoteScreenViewport({
           onPointerCancel={finishPointer}
           onWheel={handleWheel}
           className={`w-full h-full object-contain touch-none ${
-            dataChannelReady ? 'cursor-crosshair' : 'cursor-wait'
+            isCctv ? 'cursor-default' : dataChannelReady ? 'cursor-crosshair' : 'cursor-wait'
           }`}
         />
 
@@ -285,7 +290,7 @@ export function RemoteScreenViewport({
         ))}
       </div>
 
-      {!accessibilityEnabled && stream && (
+      {!isCctv && !accessibilityEnabled && stream && (
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2 bg-amber-950/90 border border-amber-700 text-amber-100 px-3 py-1.5 rounded-md text-xs">
           View-only: RemoteLink Accessibility Service is not enabled on the host phone.
         </div>

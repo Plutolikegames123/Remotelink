@@ -40,6 +40,12 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val PREFS_ONBOARDING = "remotelink_onboarding"
         private const val KEY_ONBOARDING_DONE = "first_launch_setup_v1"
+        private const val KEY_HOST_MODE = "selected_host_mode_v1"
+    }
+
+    private enum class HostMode {
+        SCREEN,
+        CCTV
     }
 
     private lateinit var binding: ActivityMainBinding
@@ -50,14 +56,17 @@ class MainActivity : ComponentActivity() {
         getSharedPreferences(PREFS_ONBOARDING, Context.MODE_PRIVATE)
     }
 
+    private var selectedMode: HostMode = HostMode.SCREEN
     private var currentHostId: String? = null
     private var isActivated = false
     private var pendingSession: RemoteSessionDoc? = null
     private var heartbeatJob: Job? = null
     private var callTimerJob: Job? = null
     private var pendingAutoCallAction: (() -> Unit)? = null
+    private var pendingActivateCctv = false
     private var inAppHangUpExpanded = false
     private var lastObservedDeactivateCount = 0
+    private var lastObservedCctvDeactivateCount = 0
 
     // Automatic first-launch permission sequence flags
     private var isRuntimePromptInFlight = false
@@ -90,6 +99,24 @@ class MainActivity : ComponentActivity() {
 
         isRuntimePromptInFlight = false
         runNextFirstLaunchStep()
+    }
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val shouldActivate = pendingActivateCctv
+        pendingActivateCctv = false
+        if (granted) {
+            if (shouldActivate && !isActivated && selectedMode == HostMode.CCTV) {
+                setActivatedState(true)
+            }
+        } else {
+            Toast.makeText(
+                this,
+                "Camera permission is required for CCTV Camera mode.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private val mediaProjectionLauncher = registerForActivityResult(
@@ -151,10 +178,22 @@ class MainActivity : ComponentActivity() {
         }
 
         lastObservedDeactivateCount = ScreenCaptureService.deactivatedByServiceCount.value
+        lastObservedCctvDeactivateCount = CctvCameraService.deactivatedByServiceCount.value
         hostIdManager = HostIdManager(applicationContext)
         binding.edtHostId.setText(hostIdManager.getSavedHostId())
 
-        if (ScreenCaptureService.isSharing.value || ScreenCaptureService.isStandbyReady.value) {
+        selectedMode = when {
+            CctvCameraService.isArmed.value || CctvCameraService.isStreaming.value -> HostMode.CCTV
+            ScreenCaptureService.isSharing.value || ScreenCaptureService.isStandbyReady.value -> HostMode.SCREEN
+            onboardingPrefs.getString(KEY_HOST_MODE, "screen") == "cctv" -> HostMode.CCTV
+            else -> HostMode.SCREEN
+        }
+
+        if (ScreenCaptureService.isSharing.value ||
+            ScreenCaptureService.isStandbyReady.value ||
+            CctvCameraService.isArmed.value ||
+            CctvCameraService.isStreaming.value
+        ) {
             isActivated = true
             currentHostId = hostIdManager.getSavedHostId()
             binding.edtHostId.isEnabled = false
@@ -162,6 +201,7 @@ class MainActivity : ComponentActivity() {
             syncActivationButtonUi()
         }
 
+        syncModeSelectorUi()
         setupButtons()
         observeStates()
         initializeAnonymousAuth()
@@ -170,7 +210,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        syncModeSelectorUi()
         syncActivationButtonUi()
+        syncActiveSharingCard()
         updateCallUi()
         runNextFirstLaunchStep()
     }
@@ -296,6 +338,24 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun setupButtons() {
+        binding.btnModeScreen.setOnClickListener {
+            if (!isActivated && selectedMode != HostMode.SCREEN) {
+                selectedMode = HostMode.SCREEN
+                onboardingPrefs.edit().putString(KEY_HOST_MODE, "screen").apply()
+                syncModeSelectorUi()
+                updateActivatedStatusText()
+            }
+        }
+
+        binding.btnModeCctv.setOnClickListener {
+            if (!isActivated && selectedMode != HostMode.CCTV) {
+                selectedMode = HostMode.CCTV
+                onboardingPrefs.edit().putString(KEY_HOST_MODE, "cctv").apply()
+                syncModeSelectorUi()
+                updateActivatedStatusText()
+            }
+        }
+
         binding.btnRandomHostId.setOnClickListener {
             if (!isActivated) {
                 val next = hostIdManager.generateThreeDigitId()
@@ -311,29 +371,41 @@ class MainActivity : ComponentActivity() {
         }
 
         binding.btnToggleOnline.setOnClickListener {
-            if (!isActivated && !isAccessibilityEnabled()) {
-                val title: String
-                val message: String
-                val actionLabel: String
-                val actionIntent: () -> Unit
-                if (!areRestrictedSettingsAllowed()) {
-                    title = "Allow Restricted Settings"
-                    message = "Tap Open App Info → 3-dot menu (⋮) → Allow restricted settings before turning on Remote Touch."
-                    actionLabel = "Open App Info"
-                    actionIntent = { openAppInfoSettings() }
-                } else {
-                    title = "Remote Touch Is Off"
-                    message = "Turn ON 'RemoteLink Touch Control' in Accessibility Settings so the controller can tap and swipe."
-                    actionLabel = "Open Accessibility"
-                    actionIntent = { openAccessibilitySettings() }
+            if (!isActivated) {
+                if (selectedMode == HostMode.CCTV) {
+                    if (!hasCameraPermission()) {
+                        pendingActivateCctv = true
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        return@setOnClickListener
+                    }
+                    setActivatedState(true)
+                    return@setOnClickListener
                 }
-                AlertDialog.Builder(this)
-                    .setTitle(title)
-                    .setMessage(message)
-                    .setPositiveButton(actionLabel) { _, _ -> actionIntent() }
-                    .setNegativeButton("Activate View-Only") { _, _ -> setActivatedState(true) }
-                    .show()
-                return@setOnClickListener
+
+                if (!isAccessibilityEnabled()) {
+                    val title: String
+                    val message: String
+                    val actionLabel: String
+                    val actionIntent: () -> Unit
+                    if (!areRestrictedSettingsAllowed()) {
+                        title = "Allow Restricted Settings"
+                        message = "Tap Open App Info → 3-dot menu (⋮) → Allow restricted settings before turning on Remote Touch."
+                        actionLabel = "Open App Info"
+                        actionIntent = { openAppInfoSettings() }
+                    } else {
+                        title = "Remote Touch Is Off"
+                        message = "Turn ON 'RemoteLink Touch Control' in Accessibility Settings so the controller can tap and swipe."
+                        actionLabel = "Open Accessibility"
+                        actionIntent = { openAccessibilitySettings() }
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle(title)
+                        .setMessage(message)
+                        .setPositiveButton(actionLabel) { _, _ -> actionIntent() }
+                        .setNegativeButton("Activate View-Only") { _, _ -> setActivatedState(true) }
+                        .show()
+                    return@setOnClickListener
+                }
             }
             setActivatedState(!isActivated)
         }
@@ -343,7 +415,26 @@ class MainActivity : ComponentActivity() {
             val hostId = currentHostId ?: return@setOnClickListener
             if (!isActivated) return@setOnClickListener
 
-            if (ScreenCaptureService.isStandbyReady.value) {
+            if (selectedMode == HostMode.CCTV) {
+                lifecycleScope.launch {
+                    runCatching {
+                        signalingManager.approveSession(session.sessionId)
+                    }.onSuccess {
+                        val approveIntent = Intent(this@MainActivity, CctvCameraService::class.java).apply {
+                            action = CctvCameraService.ACTION_APPROVE_SESSION
+                            putExtra(CctvCameraService.EXTRA_SESSION_ID, session.sessionId)
+                            putExtra(CctvCameraService.EXTRA_HOST_ID, hostId)
+                            putExtra(CctvCameraService.EXTRA_CONTROLLER_LABEL, session.controllerLabel)
+                            putExtra(CctvCameraService.EXTRA_CONTROLLER_UID, session.controllerUid)
+                        }
+                        ContextCompat.startForegroundService(this@MainActivity, approveIntent)
+                        pendingSession = null
+                        binding.cardPendingRequest.visibility = View.GONE
+                    }.onFailure { err ->
+                        Toast.makeText(this@MainActivity, "Approval failed: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } else if (ScreenCaptureService.isStandbyReady.value) {
                 lifecycleScope.launch {
                     runCatching {
                         signalingManager.approveSession(session.sessionId)
@@ -380,8 +471,16 @@ class MainActivity : ComponentActivity() {
         }
 
         binding.btnAudioCall.setOnClickListener {
-            val sessionId = ScreenCaptureService.activeSessionId.value ?: return@setOnClickListener
-            val incoming = ScreenCaptureService.pendingIncomingCall.value
+            val sessionId = if (selectedMode == HostMode.CCTV) {
+                CctvCameraService.activeSessionId.value
+            } else {
+                ScreenCaptureService.activeSessionId.value
+            } ?: return@setOnClickListener
+            val incoming = if (selectedMode == HostMode.CCTV) {
+                CctvCameraService.pendingIncomingCall.value
+            } else {
+                ScreenCaptureService.pendingIncomingCall.value
+            }
             val startAction = {
                 if (incoming != null && incoming.status == "calling") {
                     VoiceCallService.answerIncoming(
@@ -413,13 +512,60 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun syncModeSelectorUi() {
+        val isCctv = selectedMode == HostMode.CCTV
+        binding.btnModeScreen.isEnabled = !isActivated
+        binding.btnModeCctv.isEnabled = !isActivated
+
+        if (isCctv) {
+            binding.btnModeScreen.setBackgroundResource(R.drawable.bg_btn_outline)
+            binding.btnModeScreen.setTextColor(Color.parseColor("#0F172A"))
+            binding.btnModeCctv.setBackgroundResource(R.drawable.bg_btn_dark)
+            binding.btnModeCctv.setTextColor(Color.WHITE)
+        } else {
+            binding.btnModeScreen.setBackgroundResource(R.drawable.bg_btn_dark)
+            binding.btnModeScreen.setTextColor(Color.WHITE)
+            binding.btnModeCctv.setBackgroundResource(R.drawable.bg_btn_outline)
+            binding.btnModeCctv.setTextColor(Color.parseColor("#0F172A"))
+        }
+        binding.btnModeScreen.alpha = if (isActivated && isCctv) 0.55f else 1f
+        binding.btnModeCctv.alpha = if (isActivated && !isCctv) 0.55f else 1f
+    }
+
+    private fun syncActiveSharingCard() {
+        val cctvStreaming = CctvCameraService.isStreaming.value
+        val screenSharing = ScreenCaptureService.isSharing.value
+        val active = cctvStreaming || screenSharing
+
+        binding.cardActiveSharing.visibility = if (active) View.VISIBLE else View.GONE
+        if (cctvStreaming) {
+            val ctrl = CctvCameraService.activeController.value ?: "Remote Viewer"
+            binding.txtActiveTitle.text = "CCTV CAMERA ACTIVE"
+            binding.txtActiveController.text =
+                "$ctrl is viewing this camera. Tap DEACTIVATE below to turn off."
+        } else if (screenSharing) {
+            val ctrl = ScreenCaptureService.activeController.value ?: "Remote Controller"
+            binding.txtActiveTitle.text = "REMOTE CONTROL ACTIVE"
+            binding.txtActiveController.text =
+                "$ctrl is controlling this phone. Tap DEACTIVATE below to disconnect."
+        }
+    }
+
     private fun updateActivatedStatusText() {
         if (!isActivated) {
-            binding.txtConnectionStatus.text = "Status: Inactive"
+            binding.txtConnectionStatus.text = if (selectedMode == HostMode.CCTV) {
+                "Status: Inactive (CCTV Camera mode)"
+            } else {
+                "Status: Inactive"
+            }
             return
         }
         val hostId = currentHostId ?: ""
         binding.txtConnectionStatus.text = when {
+            CctvCameraService.isStreaming.value ->
+                "Status: CCTV Live — ${CctvCameraService.activeController.value ?: "Viewer"} is watching"
+            CctvCameraService.isArmed.value ->
+                "Status: CCTV Ready — ID $hostId (Viewer controls flashlight & camera)"
             ScreenCaptureService.isSharing.value ->
                 "Status: Connected — ${ScreenCaptureService.activeController.value ?: "Controller"} is active"
             ScreenCaptureService.isStandbyReady.value ->
@@ -429,12 +575,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun handleServiceDeactivated() {
+        if (!isActivated) return
+        isActivated = false
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        signalingManager.stopAll()
+        pendingSession = null
+        binding.cardPendingRequest.visibility = View.GONE
+        binding.cardActiveSharing.visibility = View.GONE
+        binding.edtHostId.isEnabled = true
+        binding.btnRandomHostId.isEnabled = true
+        syncModeSelectorUi()
+        syncActivationButtonUi()
+        updateActivatedStatusText()
+    }
+
     private fun observeStates() {
         lifecycleScope.launch {
-            ScreenCaptureService.isSharing.collectLatest { sharing ->
-                binding.cardActiveSharing.visibility = if (sharing) View.VISIBLE else View.GONE
-                val ctrl = ScreenCaptureService.activeController.value ?: "Remote Controller"
-                binding.txtActiveController.text = "$ctrl is controlling this phone. Tap DEACTIVATE below to disconnect."
+            ScreenCaptureService.isSharing.collectLatest {
+                syncActiveSharingCard()
+                updateActivatedStatusText()
+                updateCallUi()
+            }
+        }
+
+        lifecycleScope.launch {
+            CctvCameraService.isStreaming.collectLatest {
+                syncActiveSharingCard()
                 updateActivatedStatusText()
                 updateCallUi()
             }
@@ -447,28 +615,37 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
+            CctvCameraService.isArmed.collectLatest {
+                updateActivatedStatusText()
+            }
+        }
+
+        lifecycleScope.launch {
             ScreenCaptureService.deactivatedByServiceCount.collectLatest { count ->
                 if (count > lastObservedDeactivateCount) {
                     lastObservedDeactivateCount = count
-                    if (isActivated) {
-                        isActivated = false
-                        heartbeatJob?.cancel()
-                        heartbeatJob = null
-                        signalingManager.stopAll()
-                        pendingSession = null
-                        binding.cardPendingRequest.visibility = View.GONE
-                        binding.cardActiveSharing.visibility = View.GONE
-                        binding.edtHostId.isEnabled = true
-                        binding.btnRandomHostId.isEnabled = true
-                        syncActivationButtonUi()
-                        binding.txtConnectionStatus.text = "Status: Inactive"
-                    }
+                    handleServiceDeactivated()
+                }
+            }
+        }
+
+        lifecycleScope.launch {
+            CctvCameraService.deactivatedByServiceCount.collectLatest { count ->
+                if (count > lastObservedCctvDeactivateCount) {
+                    lastObservedCctvDeactivateCount = count
+                    handleServiceDeactivated()
                 }
             }
         }
 
         lifecycleScope.launch {
             ScreenCaptureService.pendingIncomingCall.collectLatest {
+                updateCallUi()
+            }
+        }
+
+        lifecycleScope.launch {
+            CctvCameraService.pendingIncomingCall.collectLatest {
                 updateCallUi()
             }
         }
@@ -488,8 +665,12 @@ class MainActivity : ComponentActivity() {
 
     private fun updateCallUi() {
         val callState = VoiceCallService.callState.value
-        val incoming = ScreenCaptureService.pendingIncomingCall.value
-        val isSharing = ScreenCaptureService.isSharing.value
+        val incoming = if (selectedMode == HostMode.CCTV) {
+            CctvCameraService.pendingIncomingCall.value
+        } else {
+            ScreenCaptureService.pendingIncomingCall.value
+        }
+        val isSharing = ScreenCaptureService.isSharing.value || CctvCameraService.isStreaming.value
 
         if (!isSharing || callState != VoiceCallUiState.IDLE) {
             binding.btnAudioCall.visibility = View.GONE
@@ -571,6 +752,13 @@ class MainActivity : ComponentActivity() {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun hasCameraPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     private fun syncActivationButtonUi() {
         if (isActivated) {
             binding.btnToggleOnline.text = "DEACTIVATE"
@@ -597,6 +785,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
 
+            val isCctv = selectedMode == HostMode.CCTV
             binding.btnToggleOnline.isEnabled = false
             binding.txtConnectionStatus.text = "Status: Activating ID $desiredId..."
 
@@ -608,7 +797,7 @@ class MainActivity : ComponentActivity() {
                         ownerUid = user.uid,
                         online = true,
                         sharingActive = false,
-                        accessibilityEnabled = isAccessibilityEnabled()
+                        accessibilityEnabled = if (isCctv) false else isAccessibilityEnabled()
                     )
                 }.onSuccess { registeredId ->
                     currentHostId = registeredId
@@ -616,11 +805,22 @@ class MainActivity : ComponentActivity() {
                     binding.edtHostId.isEnabled = false
                     binding.btnRandomHostId.isEnabled = false
                     binding.btnToggleOnline.isEnabled = true
+                    syncModeSelectorUi()
                     syncActivationButtonUi()
-                    binding.txtConnectionStatus.text = "Status: Active — ID $registeredId ready for connections"
+
+                    if (isCctv) {
+                        val armIntent = Intent(this@MainActivity, CctvCameraService::class.java).apply {
+                            action = CctvCameraService.ACTION_ARM_STANDBY
+                            putExtra(CctvCameraService.EXTRA_HOST_ID, registeredId)
+                        }
+                        ContextCompat.startForegroundService(this@MainActivity, armIntent)
+                    }
+
+                    updateActivatedStatusText()
                     startHeartbeatAndSignaling(user.uid, registeredId)
                 }.onFailure { err ->
                     binding.btnToggleOnline.isEnabled = true
+                    syncModeSelectorUi()
                     syncActivationButtonUi()
                     binding.txtConnectionStatus.text = "Status: ${err.message}"
                     Toast.makeText(this@MainActivity, err.message, Toast.LENGTH_LONG).show()
@@ -637,21 +837,32 @@ class MainActivity : ComponentActivity() {
             binding.cardActiveSharing.visibility = View.GONE
             binding.edtHostId.isEnabled = true
             binding.btnRandomHostId.isEnabled = true
+            syncModeSelectorUi()
             syncActivationButtonUi()
-            binding.txtConnectionStatus.text = "Status: Inactive"
+            updateActivatedStatusText()
 
             VoiceCallService.hangUp(applicationContext)
 
-            val stopIntent = Intent(this, ScreenCaptureService::class.java).apply {
+            val stopScreenIntent = Intent(this, ScreenCaptureService::class.java).apply {
                 action = ScreenCaptureService.ACTION_STOP
             }
             if (ScreenCaptureService.isSharing.value || ScreenCaptureService.isStandbyReady.value) {
-                startService(stopIntent)
+                startService(stopScreenIntent)
             } else {
                 stopService(Intent(this, ScreenCaptureService::class.java))
             }
 
+            val stopCctvIntent = Intent(this, CctvCameraService::class.java).apply {
+                action = CctvCameraService.ACTION_STOP
+            }
+            if (CctvCameraService.isArmed.value || CctvCameraService.isStreaming.value) {
+                startService(stopCctvIntent)
+            } else {
+                stopService(Intent(this, CctvCameraService::class.java))
+            }
+
             val hostId = currentHostId ?: return
+            val isCctv = selectedMode == HostMode.CCTV
             lifecycleScope.launch {
                 runCatching {
                     signalingManager.endAllOpenSessionsForHost(user.uid, hostId, "Host deactivated")
@@ -659,7 +870,7 @@ class MainActivity : ComponentActivity() {
                         hostId = hostId,
                         online = false,
                         sharingActive = false,
-                        accessibilityEnabled = isAccessibilityEnabled()
+                        accessibilityEnabled = if (isCctv) false else isAccessibilityEnabled()
                     )
                 }
             }
@@ -672,12 +883,18 @@ class MainActivity : ComponentActivity() {
             while (isActive && isActivated) {
                 delay(45_000L)
                 if (!isActivated) break
+                val isCctv = selectedMode == HostMode.CCTV
+                val sharingNow = if (isCctv) {
+                    CctvCameraService.isStreaming.value
+                } else {
+                    ScreenCaptureService.isSharing.value
+                }
                 runCatching {
                     hostIdManager.updateHeartbeat(
                         hostId = hostId,
                         online = true,
-                        sharingActive = ScreenCaptureService.isSharing.value,
-                        accessibilityEnabled = isAccessibilityEnabled()
+                        sharingActive = sharingNow,
+                        accessibilityEnabled = if (isCctv) false else isAccessibilityEnabled()
                     )
                 }
             }
@@ -688,19 +905,37 @@ class MainActivity : ComponentActivity() {
             hostId = hostId,
             onSessionChanged = { session ->
                 if (!isActivated) return@listenForHostSessions
-                val trustedUid = ScreenCaptureService.trustedControllerUid.value
-                val isTrustedReconnect = ScreenCaptureService.isStandbyReady.value &&
+                val isCctv = selectedMode == HostMode.CCTV
+                val trustedUid = if (isCctv) {
+                    CctvCameraService.trustedControllerUid.value
+                } else {
+                    ScreenCaptureService.trustedControllerUid.value
+                }
+                val isStandby = if (isCctv) {
+                    CctvCameraService.isArmed.value && trustedUid != null
+                } else {
+                    ScreenCaptureService.isStandbyReady.value
+                }
+                val isCurrentlySharing = if (isCctv) {
+                    CctvCameraService.isStreaming.value
+                } else {
+                    ScreenCaptureService.isSharing.value
+                }
+                val isTrustedReconnect = isStandby &&
                     session != null &&
                     session.controllerUid == trustedUid
 
                 if (session != null &&
                     session.status == "pending" &&
-                    !ScreenCaptureService.isSharing.value &&
+                    !isCurrentlySharing &&
                     !isTrustedReconnect
                 ) {
                     pendingSession = session
-                    binding.txtPendingRequester.text =
+                    binding.txtPendingRequester.text = if (isCctv) {
+                        "${session.controllerLabel} wants to view this CCTV camera."
+                    } else {
                         "${session.controllerLabel} wants to view and control your phone."
+                    }
                     binding.cardPendingRequest.visibility = View.VISIBLE
                 } else if ((session == null || isTrustedReconnect) && pendingSession != null) {
                     pendingSession = null
@@ -720,7 +955,7 @@ class MainActivity : ComponentActivity() {
         activeSetupDialog = null
         heartbeatJob?.cancel()
         callTimerJob?.cancel()
-        if (!ScreenCaptureService.isSharing.value) {
+        if (!ScreenCaptureService.isSharing.value && !CctvCameraService.isStreaming.value) {
             signalingManager.stopAll()
         }
         super.onDestroy()

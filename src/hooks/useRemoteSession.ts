@@ -17,8 +17,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { getIceServersConfig } from '../lib/iceServers';
 import type {
+  CctvState,
   ControlSession,
   HostDevice,
+  HostStreamMode,
   RemoteActionPayload,
   StreamMetrics,
 } from '../types/remotelink';
@@ -53,6 +55,12 @@ export function useRemoteSession() {
   const [activeSession, setActiveSession] = useState<ControlSession | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [dataChannelReady, setDataChannelReady] = useState(false);
+  const [hostMode, setHostMode] = useState<HostStreamMode>('screen');
+  const [cctvState, setCctvState] = useState<CctvState>({
+    facing: 'back',
+    torch: false,
+    hasTorch: true,
+  });
   const [hasTurnRelay, setHasTurnRelay] = useState<boolean | null>(null);
   const [metrics, setMetrics] = useState<StreamMetrics | null>(null);
 
@@ -102,6 +110,8 @@ export function useRemoteSession() {
     pendingIceCandidatesRef.current = [];
     lastBytesRef.current = null;
     setDataChannelReady(false);
+    setHostMode('screen');
+    setCctvState({ facing: 'back', torch: false, hasTorch: true });
     setRemoteStream(null);
     setMetrics(null);
   }, []);
@@ -160,6 +170,14 @@ export function useRemoteSession() {
     }
   }, []);
 
+  const toggleCctvTorch = useCallback(() => {
+    sendAction({ type: 'cctv_torch', enabled: !cctvState.torch });
+  }, [cctvState.torch, sendAction]);
+
+  const switchCctvCamera = useCallback(() => {
+    sendAction({ type: 'cctv_switch_camera' });
+  }, [sendAction]);
+
   const setupWebRtcForOffer = useCallback(
     async (sessionId: string, offerSdp: string) => {
       if (!user || !offerSdp || processedOfferRef.current === offerSdp) {
@@ -200,6 +218,27 @@ export function useRemoteSession() {
         channel.onopen = () => setDataChannelReady(true);
         channel.onclose = () => setDataChannelReady(false);
         channel.onerror = () => setDataChannelReady(false);
+        channel.onmessage = (msgEvent) => {
+          if (typeof msgEvent.data !== 'string') return;
+          try {
+            const parsed = JSON.parse(msgEvent.data) as {
+              type?: string;
+              facing?: string;
+              torch?: boolean;
+              hasTorch?: boolean;
+            };
+            if (parsed.type === 'cctv_state') {
+              setHostMode('cctv');
+              setCctvState({
+                facing: parsed.facing === 'front' ? 'front' : 'back',
+                torch: Boolean(parsed.torch),
+                hasTorch: parsed.hasTorch !== false,
+              });
+            }
+          } catch {
+            // ignore non-JSON messages
+          }
+        };
       };
 
       pc.ondatachannel = (event) => {
@@ -532,10 +571,14 @@ export function useRemoteSession() {
     activeSession,
     remoteStream,
     dataChannelReady,
+    hostMode,
+    cctvState,
     hasTurnRelay,
     metrics,
     connectToHost,
     disconnect,
     sendAction,
+    toggleCctvTorch,
+    switchCctvCamera,
   };
 }

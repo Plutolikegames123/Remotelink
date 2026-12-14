@@ -5,12 +5,15 @@ import {
   Download,
   Eye,
   EyeOff,
+  Flashlight,
+  FlashlightOff,
   Maximize2,
   Minimize2,
   Phone,
   PhoneOff,
   Smartphone,
   Square,
+  SwitchCamera,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -69,10 +72,14 @@ export function ControllerPanel() {
     activeSession,
     remoteStream,
     dataChannelReady,
+    hostMode,
+    cctvState,
     metrics,
     connectToHost,
     disconnect,
     sendAction,
+    toggleCctvTorch,
+    switchCctvCamera,
   } = useRemoteSession();
 
   const [hostIdInput, setHostIdInput] = useState('');
@@ -345,36 +352,82 @@ export function ControllerPanel() {
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => void sendAction({ type: 'nav', action: 'back' })}
-                disabled={!dataChannelReady}
-                title="Android Back"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded transition-colors cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Back</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void sendAction({ type: 'nav', action: 'home' })}
-                disabled={!dataChannelReady}
-                title="Android Home"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded transition-colors cursor-pointer"
-              >
-                <Circle className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Home</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void sendAction({ type: 'nav', action: 'recents' })}
-                disabled={!dataChannelReady}
-                title="Android Recents"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded transition-colors cursor-pointer"
-              >
-                <Square className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Recents</span>
-              </button>
+              {hostMode === 'cctv' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={toggleCctvTorch}
+                    disabled={!dataChannelReady || !cctvState.hasTorch}
+                    title={
+                      !cctvState.hasTorch
+                        ? 'Flashlight unavailable on this lens'
+                        : cctvState.torch
+                          ? 'Turn Flashlight Off'
+                          : 'Turn Flashlight On'
+                    }
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer disabled:opacity-40 ${
+                      cctvState.torch
+                        ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                        : 'text-slate-200 bg-slate-800 hover:bg-slate-700'
+                    }`}
+                  >
+                    {cctvState.torch ? (
+                      <Flashlight className="w-3.5 h-3.5" />
+                    ) : (
+                      <FlashlightOff className="w-3.5 h-3.5" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {cctvState.torch ? 'Flash On' : 'Flash Off'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={switchCctvCamera}
+                    disabled={!dataChannelReady}
+                    title="Switch Front / Back Camera"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded transition-colors cursor-pointer"
+                  >
+                    <SwitchCamera className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">
+                      {cctvState.facing === 'front' ? 'Front Cam' : 'Back Cam'}
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void sendAction({ type: 'nav', action: 'back' })}
+                    disabled={!dataChannelReady}
+                    title="Android Back"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Back</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void sendAction({ type: 'nav', action: 'home' })}
+                    disabled={!dataChannelReady}
+                    title="Android Home"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded transition-colors cursor-pointer"
+                  >
+                    <Circle className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Home</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void sendAction({ type: 'nav', action: 'recents' })}
+                    disabled={!dataChannelReady}
+                    title="Android Recents"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded transition-colors cursor-pointer"
+                  >
+                    <Square className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Recents</span>
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
@@ -407,6 +460,7 @@ export function ControllerPanel() {
             stream={remoteStream}
             dataChannelReady={dataChannelReady}
             accessibilityEnabled={activeHost?.accessibilityEnabled ?? true}
+            hostMode={hostMode}
             onSendAction={sendAction}
           />
 
@@ -427,33 +481,72 @@ export function ControllerPanel() {
                       <Phone className="w-4 h-4" />
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => void sendAction({ type: 'nav', action: 'back' })}
-                    disabled={!dataChannelReady}
-                    title="Back"
-                    className="p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 rounded cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void sendAction({ type: 'nav', action: 'home' })}
-                    disabled={!dataChannelReady}
-                    title="Home"
-                    className="p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 rounded cursor-pointer"
-                  >
-                    <Circle className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void sendAction({ type: 'nav', action: 'recents' })}
-                    disabled={!dataChannelReady}
-                    title="Recents"
-                    className="p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 rounded cursor-pointer"
-                  >
-                    <Square className="w-4 h-4" />
-                  </button>
+                  {hostMode === 'cctv' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={toggleCctvTorch}
+                        disabled={!dataChannelReady || !cctvState.hasTorch}
+                        title={
+                          !cctvState.hasTorch
+                            ? 'Flashlight unavailable'
+                            : cctvState.torch
+                              ? 'Turn Flashlight Off'
+                              : 'Turn Flashlight On'
+                        }
+                        className={`p-1.5 rounded cursor-pointer disabled:opacity-40 ${
+                          cctvState.torch
+                            ? 'bg-amber-500 text-slate-950 hover:bg-amber-600'
+                            : 'text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        {cctvState.torch ? (
+                          <Flashlight className="w-4 h-4" />
+                        ) : (
+                          <FlashlightOff className="w-4 h-4" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={switchCctvCamera}
+                        disabled={!dataChannelReady}
+                        title="Switch Front / Back Camera"
+                        className="p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 rounded cursor-pointer"
+                      >
+                        <SwitchCamera className="w-4 h-4" />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void sendAction({ type: 'nav', action: 'back' })}
+                        disabled={!dataChannelReady}
+                        title="Back"
+                        className="p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 rounded cursor-pointer"
+                      >
+                        <ArrowLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void sendAction({ type: 'nav', action: 'home' })}
+                        disabled={!dataChannelReady}
+                        title="Home"
+                        className="p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 rounded cursor-pointer"
+                      >
+                        <Circle className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void sendAction({ type: 'nav', action: 'recents' })}
+                        disabled={!dataChannelReady}
+                        title="Recents"
+                        className="p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 rounded cursor-pointer"
+                      >
+                        <Square className="w-4 h-4" />
+                      </button>
+                    </>
+                  )}
                   <div className="w-px h-4 bg-slate-700 mx-0.5" />
                   <button
                     type="button"

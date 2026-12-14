@@ -76,7 +76,22 @@ export type RemoteActionPayload =
   | {
       type: 'nav';
       action: 'back' | 'home' | 'recents';
+    }
+  | {
+      type: 'cctv_torch';
+      enabled: boolean;
+    }
+  | {
+      type: 'cctv_switch_camera';
     };
+
+export type HostStreamMode = 'screen' | 'cctv';
+
+export interface CctvState {
+  facing: 'back' | 'front';
+  torch: boolean;
+  hasTorch: boolean;
+}
 
 export interface StreamMetrics {
   width: number;

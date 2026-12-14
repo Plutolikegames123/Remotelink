@@ -11,8 +11,8 @@ android {
         applicationId = "com.remotelink.host"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6.0"
+        versionCode = 8
+        versionName = "1.7.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
