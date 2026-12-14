@@ -767,7 +767,7 @@ export function ControllerPanel() {
             Share this device
           </h2>
           <p className="text-sm text-slate-600 leading-relaxed">
-            To share this phone&apos;s screen and allow remote touch control, download and open the <strong>RemoteLink Host</strong> app. Your 3-digit ID (default <span className="font-mono font-semibold text-slate-900">123</span> for testing) will be shown inside the app.
+            To share this phone&apos;s screen and allow remote touch control, download and open the <strong>RemoteLink Host</strong> app. Your 3-digit ID (default <span className="font-mono font-semibold text-slate-900">123</span> for testing) will be shown inside the app. :>
           </p>
           <a
             href={getDirectApkUrl()}
