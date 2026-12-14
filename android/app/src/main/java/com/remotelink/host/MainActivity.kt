@@ -448,7 +448,6 @@ class MainActivity : ComponentActivity() {
         }
 
         binding.btnCheckForUpdates.setOnClickListener {
-            Toast.id = 0
             Toast.makeText(this, "Checking for updates (v1.7) — App is up to date!", Toast.LENGTH_LONG).show()
             val updateUrl = "https://plutolikegames123.github.io/Remotelink/RemoteLink-Host.apk"
             runCatching {
