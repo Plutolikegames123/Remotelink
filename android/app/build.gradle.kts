@@ -99,4 +99,5 @@ dependencies {
 
     // WebRTC for Android (MediaProjection ScreenCapturer + Audio + DataChannel)
     implementation("io.getstream:stream-webrtc-android:1.2.2")
+    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
 }
