@@ -6,6 +6,7 @@ interface RemoteScreenViewportProps {
   dataChannelReady: boolean;
   accessibilityEnabled: boolean;
   hostMode?: HostStreamMode;
+  cctvFilter?: 'normal' | 'green' | 'thermal' | 'noir';
   onSendAction: (payload: RemoteActionPayload) => boolean;
 }
 
@@ -30,6 +31,7 @@ export function RemoteScreenViewport({
   dataChannelReady,
   accessibilityEnabled,
   hostMode = 'screen',
+  cctvFilter = 'normal',
   onSendAction,
 }: RemoteScreenViewportProps) {
   const isCctv = hostMode === 'cctv';
@@ -273,6 +275,14 @@ export function RemoteScreenViewport({
           onWheel={handleWheel}
           className={`w-full h-full object-contain touch-none ${
             isCctv ? 'cursor-default' : dataChannelReady ? 'cursor-crosshair' : 'cursor-wait'
+          } ${
+            cctvFilter === 'green'
+              ? 'contrast-150 brightness-90 hue-rotate-[70deg]'
+              : cctvFilter === 'thermal'
+                ? 'grayscale contrast-200 invert'
+                : cctvFilter === 'noir'
+                  ? 'grayscale contrast-125'
+                  : ''
           }`}
         />
 

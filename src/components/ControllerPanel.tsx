@@ -9,8 +9,10 @@ import {
   FlashlightOff,
   Maximize2,
   Minimize2,
+  Palette,
   Phone,
   PhoneOff,
+  RefreshCw,
   Smartphone,
   Square,
   SwitchCamera,
@@ -90,6 +92,8 @@ export function ControllerPanel() {
   const [isExpandedFallback, setIsExpandedFallback] = useState(false);
   const [showOverlayControls, setShowOverlayControls] = useState(true);
   const [showHangUpButton, setShowHangUpButton] = useState(false);
+  const [cctvFilter, setCctvFilter] = useState<'normal' | 'green' | 'thermal' | 'noir'>('normal');
+  const [showFilterDropdown, setShowFilterDropdown] = useState(false);
 
   const sessionContainerRef = useRef<HTMLDivElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -336,6 +340,16 @@ export function ControllerPanel() {
             </div>
 
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                title="Refresh live connection"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
+
               {callState === 'idle' && (
                 <button
                   type="button"
@@ -350,6 +364,40 @@ export function ControllerPanel() {
                   <Phone className="w-3.5 h-3.5" />
                   <span>{incomingCallPending ? 'Answer' : 'Call'}</span>
                 </button>
+              )}
+
+              {hostMode === 'cctv' && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowFilterDropdown((prev) => !prev)}
+                    title="Camera Filter FX"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded transition-colors cursor-pointer"
+                  >
+                    <Palette className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="hidden sm:inline capitalize">{cctvFilter}</span>
+                  </button>
+
+                  {showFilterDropdown && (
+                    <div className="absolute right-0 mt-1 w-36 bg-slate-900 border border-slate-700 rounded-md shadow-xl py-1 z-50">
+                      {(['normal', 'green', 'thermal', 'noir'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => {
+                            setCctvFilter(f);
+                            setShowFilterDropdown(false);
+                          }}
+                          className={`w-full text-left px-3 py-1.5 text-xs capitalize hover:bg-slate-800 transition-colors ${
+                            cctvFilter === f ? 'text-emerald-400 font-bold' : 'text-slate-200'
+                          }`}
+                        >
+                          {f === 'green' ? 'Green Vision' : f === 'thermal' ? 'Thermal' : f}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
 
               {hostMode === 'cctv' ? (
@@ -461,6 +509,7 @@ export function ControllerPanel() {
             dataChannelReady={dataChannelReady}
             accessibilityEnabled={activeHost?.accessibilityEnabled ?? true}
             hostMode={hostMode}
+            cctvFilter={cctvFilter}
             onSendAction={sendAction}
           />
 
