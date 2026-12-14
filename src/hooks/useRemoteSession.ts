@@ -215,7 +215,14 @@ export function useRemoteSession() {
 
       const attachDataChannel = (channel: RTCDataChannel) => {
         dcRef.current = channel;
-        channel.onopen = () => setDataChannelReady(true);
+        channel.onopen = () => {
+          setDataChannelReady(true);
+          try {
+            channel.send(JSON.stringify({ type: 'cctv_sync' }));
+          } catch {
+            // ignore sync probe errors
+          }
+        };
         channel.onclose = () => setDataChannelReady(false);
         channel.onerror = () => setDataChannelReady(false);
         channel.onmessage = (msgEvent) => {
@@ -507,6 +514,10 @@ export function useRemoteSession() {
           const sessionData = snapshot.data() as ControlSession;
           activeSessionStatusRef.current = sessionData.status;
           setActiveSession(sessionData);
+
+          if (sessionData.hostResolution?.startsWith('cctv:')) {
+            setHostMode('cctv');
+          }
 
           if (sessionData.status === 'rejected') {
             activeSessionIdRef.current = null;

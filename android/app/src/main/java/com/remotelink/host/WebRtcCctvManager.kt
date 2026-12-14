@@ -164,6 +164,9 @@ class WebRtcCctvManager(
             "cctv_switch_camera" -> {
                 cctvCapturer?.switchCamera()
             }
+            "cctv_sync" -> {
+                sendCctvState()
+            }
         }
     }
 
@@ -250,13 +253,13 @@ class WebRtcCctvManager(
             }
         })
 
-        createAndSendOffer(pc, connectionToken, "${captureWidth}x${captureHeight}", iceRestart = false)
+        createAndSendOffer(pc, connectionToken, "cctv:${captureWidth}x${captureHeight}", iceRestart = false)
     }
 
     private fun restartIceOffer(connectionToken: String) {
         val pc = peerConnection ?: return
         if (activeConnectionToken != connectionToken) return
-        createAndSendOffer(pc, connectionToken, "${captureWidth}x${captureHeight}", iceRestart = true)
+        createAndSendOffer(pc, connectionToken, "cctv:${captureWidth}x${captureHeight}", iceRestart = true)
     }
 
     private fun createAndSendOffer(

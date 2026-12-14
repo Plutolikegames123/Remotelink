@@ -83,6 +83,9 @@ export type RemoteActionPayload =
     }
   | {
       type: 'cctv_switch_camera';
+    }
+  | {
+      type: 'cctv_sync';
     };
 
 export type HostStreamMode = 'screen' | 'cctv';

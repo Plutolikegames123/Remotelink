@@ -69,6 +69,12 @@ class CctvCameraCapturer(
     @Volatile
     private var sensorOrientation = 90
 
+    @Volatile
+    private var supportedFpsRange: Range<Int>? = null
+
+    @Volatile
+    private var supportedAfMode: Int = CameraMetadata.CONTROL_AF_MODE_OFF
+
     fun getCurrentStatus(): CctvCameraStatus {
         return CctvCameraStatus(
             facing = if (useFrontCamera) "front" else "back",
@@ -143,6 +149,8 @@ class CctvCameraCapturer(
         torchEnabled = false
         cameraHandler?.post {
             closeCameraInternal()
+            runCatching { targetSurface?.release() }
+            targetSurface = null
             openCameraInternal()
         }
     }
@@ -247,6 +255,26 @@ class CctvCameraCapturer(
         }
         sensorOrientation = chars?.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
 
+        val afModes = chars?.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+        supportedAfMode = when {
+            afModes?.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO) == true ->
+                CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+            afModes?.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true ->
+                CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+            afModes?.contains(CameraMetadata.CONTROL_AF_MODE_AUTO) == true ->
+                CameraMetadata.CONTROL_AF_MODE_AUTO
+            else -> CameraMetadata.CONTROL_AF_MODE_OFF
+        }
+
+        val fpsRanges = chars?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        supportedFpsRange = fpsRanges
+            ?.filter { it.upper <= 30 && it.upper >= 15 }
+            ?.minWithOrNull(
+                compareBy<Range<Int>> { abs(it.upper - captureFps) }
+                    .thenBy { it.upper - it.lower }
+            )
+            ?: fpsRanges?.firstOrNull()
+
         val bestSize = chooseBestSize(selectedId)
         helper.setTextureSize(bestSize.width, bestSize.height)
         helper.setFrameRotation(computeFrameRotation())
@@ -332,12 +360,11 @@ class CctvCameraCapturer(
 
     private fun applyCaptureSettings(builder: CaptureRequest.Builder) {
         builder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-        builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+        builder.set(CaptureRequest.CONTROL_AF_MODE, supportedAfMode)
         builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
-        builder.set(
-            CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-            Range(captureFps.coerceAtMost(15), captureFps)
-        )
+        supportedFpsRange?.let { fpsRange ->
+            builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+        }
         builder.set(
             CaptureRequest.FLASH_MODE,
             if (torchEnabled && currentHasTorch) {

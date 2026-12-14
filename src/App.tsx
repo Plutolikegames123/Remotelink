@@ -14,9 +14,12 @@ function RemoteLinkShell() {
   return (
     <div className="min-h-screen h-[100dvh] flex flex-col bg-slate-50 text-slate-900">
       <header className="bg-white border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-4 shrink-0">
-        <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-          RemoteLink
-        </span>
+        <div className="flex items-baseline gap-2 whitespace-nowrap">
+          <span className="font-display text-lg font-bold tracking-tight text-slate-900">
+            RemoteLink
+          </span>
+          <span className="text-xs font-mono text-slate-400">v1.7</span>
+        </div>
 
         <a
           href={apkUrl}

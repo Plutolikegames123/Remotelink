@@ -327,7 +327,7 @@ class MainActivity : ComponentActivity() {
                     startHeartbeatAndSignaling(uid, hostId)
                     updateActivatedStatusText()
                 } else if (!isActivated) {
-                    binding.txtConnectionStatus.text = "Status: Inactive (Tap ACTIVATE to allow connections)"
+                    updateActivatedStatusText()
                 }
             }.onFailure { err ->
                 binding.txtAccountStatus.text = "Connection error: ${err.message}"
@@ -343,6 +343,7 @@ class MainActivity : ComponentActivity() {
                 selectedMode = HostMode.SCREEN
                 onboardingPrefs.edit().putString(KEY_HOST_MODE, "screen").apply()
                 syncModeSelectorUi()
+                syncActivationButtonUi()
                 updateActivatedStatusText()
             }
         }
@@ -352,6 +353,7 @@ class MainActivity : ComponentActivity() {
                 selectedMode = HostMode.CCTV
                 onboardingPrefs.edit().putString(KEY_HOST_MODE, "cctv").apply()
                 syncModeSelectorUi()
+                syncActivationButtonUi()
                 updateActivatedStatusText()
             }
         }
@@ -672,7 +674,7 @@ class MainActivity : ComponentActivity() {
         }
         val isSharing = ScreenCaptureService.isSharing.value || CctvCameraService.isStreaming.value
 
-        if (!isSharing || callState != VoiceCallUiState.IDLE) {
+        if (!isSharing || callState != VoiceCallUiState.IDLE || selectedMode == HostMode.CCTV) {
             binding.btnAudioCall.visibility = View.GONE
         } else {
             binding.btnAudioCall.visibility = View.VISIBLE
@@ -760,12 +762,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun syncActivationButtonUi() {
+        val isCctv = selectedMode == HostMode.CCTV
         if (isActivated) {
-            binding.btnToggleOnline.text = "DEACTIVATE"
+            binding.btnToggleOnline.text = if (isCctv) "STOP CCTV" else "DEACTIVATE"
             binding.btnToggleOnline.setBackgroundResource(R.drawable.bg_btn_red)
             binding.btnToggleOnline.setTextColor(Color.WHITE)
         } else {
-            binding.btnToggleOnline.text = "ACTIVATE"
+            binding.btnToggleOnline.text = if (isCctv) "START CCTV" else "ACTIVATE"
             binding.btnToggleOnline.setBackgroundResource(R.drawable.bg_btn_dark)
             binding.btnToggleOnline.setTextColor(Color.WHITE)
         }

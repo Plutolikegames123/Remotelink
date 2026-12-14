@@ -248,10 +248,14 @@ export function RemoteScreenViewport({
       {!stream && (
         <div className="text-center px-6 py-8">
           <p className="text-sm font-medium text-slate-200">
-            Waiting for video frames from Android MediaProjection...
+            {isCctv
+              ? 'Waiting for live CCTV camera stream...'
+              : 'Waiting for video frames from Android MediaProjection...'}
           </p>
           <p className="mt-1 text-xs text-slate-400">
-            Accept the screen-capture prompt on the host phone if it has not been granted yet.
+            {isCctv
+              ? 'Approve the viewer request on the camera phone if prompted.'
+              : 'Accept the screen-capture prompt on the host phone if it has not been granted yet.'}
           </p>
         </div>
       )}
