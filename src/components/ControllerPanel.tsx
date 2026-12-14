@@ -23,6 +23,8 @@ import { useRemoteSession } from '../hooks/useRemoteSession';
 import { useVoiceCall } from '../hooks/useVoiceCall';
 import { getDirectApkUrl } from '../lib/apkDownload';
 import { RemoteScreenViewport } from './RemoteScreenViewport';
+import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { db } from '../lib/firebase';
 
 interface RecentConnectedDevice {
   hostId: string;
@@ -778,7 +780,69 @@ export function ControllerPanel() {
             <span>Download APK</span>
           </a>
         </section>
+
+        {/* Shared Family Note */}
+        <SharedFamilyNoteSection />
       </div>
     </div>
   );
 }
+
+function SharedFamilyNoteSection() {
+  const [noteText, setNoteText] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const noteRef = doc(db, 'shared', 'family_note');
+    const unsub = onSnapshot(noteRef, (docSnap) => {
+      if (docSnap.exists()) {
+        const val = docSnap.data().content || '';
+        if (val !== noteText) {
+          setNoteText(val);
+        }
+      }
+    }, () => {});
+    return () => unsub();
+  }, []);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await setDoc(doc(db, 'shared', 'family_note'), {
+        content: noteText,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+    } catch (err) {
+      console.error('Failed to save shared note:', err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="bg-white border border-slate-200 rounded-lg p-5 sm:p-6 space-y-3">
+      <h2 className="text-base font-semibold text-slate-900">
+        Shared Family Note
+      </h2>
+      <p className="text-xs text-slate-600">
+        Type anything here. Changes save instantly and sync across all family devices and app users.
+      </p>
+      <textarea
+        value={noteText}
+        onChange={(e) => setNoteText(e.target.value)}
+        rows={3}
+        placeholder="Type note for family..."
+        className="w-full bg-slate-50 border border-slate-300 rounded-md p-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900 resize-none"
+      />
+      <button
+        type="button"
+        disabled={saving}
+        onClick={() => void handleSave()}
+        className="w-full px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors cursor-pointer disabled:opacity-50"
+      >
+        {saving ? 'Saving...' : 'Save Note'}
+      </button>
+    </section>
+  );
+}
+

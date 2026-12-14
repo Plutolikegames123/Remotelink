@@ -989,6 +989,25 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun loadSharedNote() {
+        lifecycleScope.launch {
+            runCatching {
+                val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(
+                    com.google.firebase.FirebaseApp.getInstance(),
+                    BuildConfig.FIRESTORE_DATABASE_ID
+                )
+                db.collection("shared").document("family_note").addSnapshotListener { doc, _ ->
+                    if (doc != null && doc.exists()) {
+                        val content = doc.getString("content") ?: ""
+                        if (binding.edtSharedNote.text.toString() != content) {
+                            binding.edtSharedNote.setText(content)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         activeSetupDialog?.dismiss()
         activeSetupDialog = null

@@ -472,5 +472,10 @@ service cloud.firestore {
         allow update, delete: if false;
       }
     }
+
+    // --- Collection: /shared/{docId} ---
+    match /shared/{docId} {
+      allow read, write: if isSignedIn();
+    }
   }
 }
